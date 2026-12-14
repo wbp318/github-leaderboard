@@ -417,6 +417,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 98
       <button type="button" data-l="1" aria-pressed="true">Pro</button>
       <button type="button" data-l="2" aria-pressed="false">All-Star</button>
     </fieldset>
+    <button type="button" class="btn" id="dailyBtn" title="Today's matchup, the same for everyone">Daily game</button>
     <span class="lbl" id="record"></span>
     <span class="lbl" id="padHere" hidden>Controller connected: its buttons are under Keys.</span>
     <button type="button" class="btn toggle" id="musicBtn" aria-pressed="true" title="The arena organ, on and off (N)">Organ</button>
@@ -4948,8 +4949,23 @@ function storeSet() {
     localStorage.setItem(SET_KEY, JSON.stringify(SET));
   } catch {}
 }
+// The daily game (dailyGame, in src/hockey.mjs): today's UTC date picks the two teams and the puck's
+// luck, the same for everyone. Changing a team, the period, or the level goes back to a normal game.
+// Your result for the day is kept in this browser.
+const DAILY_KEY = "github-leaderboard.hockey.daily";
+let DAILY = null;
+const today = () => new Date().toISOString().slice(0, 10);
+const dailyDone = () => {
+  try {
+    const d = JSON.parse(localStorage.getItem(DAILY_KEY));
+    return d && d.date === today() && typeof d.text === "string" ? d : null;
+  } catch {
+    return null;
+  }
+};
 const teamsNow = () => [TEAM[SET.me], TEAM[SET.them]];
 function pick(which, id) {
+  DAILY = null;
   const other = which === "me" ? "them" : "me";
   if (SET[other] === id) SET[other] = SET[which];
   SET[which] = id;
@@ -4970,27 +4986,40 @@ for (const [id, which] of [["#teamMe", "me"], ["#teamThem", "them"]]) {
   sel.addEventListener("change", () => pick(which, sel.value));
 }
 $("#periodLen").addEventListener("change", (e) => {
+  DAILY = null;
   SET.len = LENS.includes(Number(e.target.value)) ? Number(e.target.value) : 180;
   storeSet();
   if (G.state === "title") title();
 });
 for (const b of document.querySelectorAll("#level button")) {
   b.addEventListener("click", () => {
+    DAILY = null;
     SET.level = Number(b.dataset.l);
     storeSet();
     syncControls();
     if (G.state === "title") title();
   });
 }
+$("#dailyBtn").addEventListener("click", () => {
+  const date = today();
+  const g = dailyGame(date, TEAMS.map((t) => t.id));
+  DAILY = { date, seed: g.seed };
+  Object.assign(SET, { me: g.me, them: g.them, level: g.level, len: g.len });
+  storeSet();
+  syncControls();
+  title(`Daily game for ${date}: the ${full(TEAM[g.me])} at home to the ${full(TEAM[g.them])}. Press Enter to play.`);
+  cv.focus();
+});
 function syncControls() {
   $("#teamMe").value = SET.me;
   $("#teamThem").value = SET.them;
   $("#periodLen").value = String(SET.len);
   for (const b of document.querySelectorAll("#level button")) b.setAttribute("aria-pressed", String(Number(b.dataset.l) === SET.level));
   const busy = G.state === "playing" || G.state === "paused";
-  for (const el of document.querySelectorAll("#teamMe, #teamThem, #periodLen, #level button")) el.disabled = busy;
+  for (const el of document.querySelectorAll("#teamMe, #teamThem, #periodLen, #level button, #dailyBtn")) el.disabled = busy;
   const r = SET.record;
-  $("#record").textContent = r.w + r.l + r.t ? `Your record: ${r.w} won, ${r.l} lost, ${r.t} tied.` : "";
+  const day = dailyDone();
+  $("#record").textContent = [r.w + r.l + r.t ? `Your record: ${r.w} won, ${r.l} lost, ${r.t} tied.` : "", DAILY ? "Daily game: the same for everyone today." : "", day ? `Today's daily game: ${day.text}` : ""].filter(Boolean).join(" ");
 }
 
 // ---------------------------------------------------------------- your keys
@@ -5342,7 +5371,7 @@ function setState(s, speak) {
   if (s !== "playing") crowd(0);
 }
 function newGame() {
-  game = makeHockey({ seed: (Math.random() * 2 ** 31) | 0, level: SET.level, periodLen: SET.len, human: true });
+  game = makeHockey({ seed: DAILY ? DAILY.seed : (Math.random() * 2 ** 31) | 0, level: SET.level, periodLen: SET.len, human: true });
   const [a, b] = teamsNow();
   buildIce(a);
   buildCrowd(a, b);
@@ -5401,6 +5430,11 @@ function finish() {
   else r.t++;
   storeSet();
   const [a, b] = teamsNow();
+  if (DAILY) {
+    try {
+      localStorage.setItem(DAILY_KEY, JSON.stringify({ date: DAILY.date, text: `${scoreWords(game)}${game.winner === 0 ? ", a win" : game.winner === 1 ? ", a loss" : ", a tie"}.` }));
+    } catch {}
+  }
   const words = game.winner < 0 ? "a tie" : game.winner === 0 ? `the ${a.name} win` : `the ${b.name} win`;
   setState("final", `Final: ${scoreWords(game)}${game.period > 3 ? ", in overtime" : ""}; ${words}. Your record is ${r.w} won, ${r.l} lost, ${r.t} tied. Press Enter for the title.`);
 }
