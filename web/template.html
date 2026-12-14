@@ -161,6 +161,11 @@ fieldset.seg { display: inline-flex; border: 1px solid var(--line); border-radiu
   font: 500 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: transparent;
   border: 0; padding: 6px 10px; cursor: pointer;
 }
+/* On a touchscreen, buttons are at least 40px tall: they were 29 to 31px, easy to miss with a thumb. */
+@media (pointer: coarse) {
+  .seg button, .btn { min-height: 40px; padding: 8px 12px; }
+  input[type="range"] { min-height: 40px; }
+}
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed="true"] { background: var(--gold); color: var(--on-gold); }
 .btn { border: 1px solid var(--line); border-radius: 6px; }
