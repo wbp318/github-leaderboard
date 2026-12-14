@@ -262,6 +262,17 @@ td.loc { color: var(--muted); max-width: 240px; overflow: hidden; text-overflow:
 #cmPick a { color: var(--gold); font-weight: 600; }
 #cmKeys { margin: 6px 2px 0; }
 .note { color: var(--muted); font-size: 12.5px; }
+/* Movers: the states that climbed or fell the most over the last week or month. */
+#movers .bar { margin-bottom: 10px; }
+#movers ol { list-style: none; margin: 0; padding: 0; }
+#movers li { margin: 0; }
+#movers li button { display: flex; width: 100%; gap: 8px; align-items: baseline; padding: 5px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+#movers li button:hover { background: var(--hover); }
+#movers li .nm { flex: 1; }
+#movers li .pc, #movers li .rk { font-variant-numeric: tabular-nums; }
+#movers li .rk { min-width: 4.6em; text-align: right; color: var(--muted); font-size: 12px; }
+#movers .up .pc { color: #3fb950; }
+#movers .down .pc { color: #f85149; }
 /* History: a sparkline for each state in the states table, and a chart beside a state's tornado. */
 #histNote { margin: 8px 2px 0; }
 td.spark { text-align: right; }
@@ -552,6 +563,20 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 98
   <div class="panel" style="margin-top: 14px">
     <div class="scroll"><table id="stateTable"></table></div>
     <p class="note" id="histNote" hidden></p>
+  </div>
+  <div class="panel" id="movers" style="margin-top: 14px" hidden>
+    <div class="bar">
+      <h3 style="margin: 0; font-size: 16px">Movers</h3>
+      <fieldset class="seg" id="moversBy" aria-label="Movers window">
+        <button type="button" data-days="7" aria-pressed="true">7 days</button>
+        <button type="button" data-days="30" aria-pressed="false">30 days</button>
+      </fieldset>
+    </div>
+    <p class="note" id="moversNote"></p>
+    <div class="grid2">
+      <div class="card up"><h4>Climbing</h4><ol id="moversUp"></ol></div>
+      <div class="card down"><h4>Falling</h4><ol id="moversDown"></ol></div>
+    </div>
   </div>
 </section>
 
@@ -1888,6 +1913,7 @@ $("#csv").addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------- history
+/*__MOVERS__*/
 // One record a day (scripts/history.mjs): per state, the people compared and their total. It
 // draws a sparkline for each state in the states table and a chart beside a state's tornado.
 const HIST = D.history?.dates?.length ? D.history : null;
@@ -1957,6 +1983,45 @@ function sparkline(ab) {
   title.textContent = `Contributions ${c.words}`;
   svg.append(title, svgEl("polyline", { class: "line", points: s.map((p) => `${x(p).toFixed(1)},${y(p).toFixed(1)}`).join(" ") }), svgEl("circle", { class: "end", cx: x(s.at(-1)), cy: y(s.at(-1)), r: 2.5 }));
   return [svg, h("span", { "aria-hidden": "true", text: c.label })];
+}
+// Movers, under the states table: the five states up the most and down the most, by percent of
+// their contributions, over the last 7 or 30 days. Click one to open its tornado.
+{
+  let days = 7;
+  const draw = () => {
+    const r = movers(HIST, days);
+    const t = topMovers(r, 5);
+    $("#movers").hidden = !r;
+    if (!r) return;
+    $("#moversNote").textContent = `${dayName(r.start)} to ${dayName(r.end)}. Percent change in the contributions of the people each state is compared on, and where the state ranks by total.`;
+    for (const [id, list, sign] of [["#moversUp", t.up, "+"], ["#moversDown", t.down, "−"]]) {
+      const ol = $(id);
+      ol.replaceChildren();
+      if (!list.length) ol.appendChild(h("li", { class: "note", text: "No state moved this way." }));
+      for (const m of list) {
+        const size = Math.abs(m.pct) < 10 ? Math.abs(m.pct).toFixed(1) : String(Math.round(Math.abs(m.pct)));
+        const rk = m.rankChange === 0 ? `#${m.rankTo}, held` : `#${m.rankFrom} to #${m.rankTo}`;
+        const b = h("button", { type: "button", "aria-label": `${STATE[m.ab].name}, ${sign === "+" ? "up" : "down"} ${size} percent, ranked ${rk}` }, [
+          h("span", { class: "nm", text: STATE[m.ab].name }),
+          h("span", { class: "pc", text: `${sign}${size}%` }),
+          h("span", { class: "rk", text: rk }),
+        ]);
+        b.addEventListener("click", () => {
+          go(`state:${m.ab}`);
+          $("#tornado").scrollIntoView({ behavior: "smooth" });
+        });
+        ol.appendChild(h("li", {}, [b]));
+      }
+    }
+  };
+  for (const b of $("#moversBy").querySelectorAll("button")) {
+    b.addEventListener("click", () => {
+      days = Number(b.dataset.days);
+      for (const o of $("#moversBy").querySelectorAll("button")) o.setAttribute("aria-pressed", String(o === b));
+      draw();
+    });
+  }
+  draw();
 }
 {
   // Until there are two days to draw, a note under the states table says when history starts.
