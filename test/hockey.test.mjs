@@ -225,3 +225,20 @@ test("the ends change after each period, and a period ends with the horn", () =>
   assert.equal(g.att(0), -a);
   assert.equal(g.clock, 5);
 });
+
+test("the daily game is the same all day, differs between days, and never plays a team against itself", async () => {
+  const { dailyGame } = await import("../src/hockey.mjs");
+  const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n"];
+  assert.deepEqual(dailyGame("2026-12-14", ids), dailyGame("2026-12-14", ids));
+  const seen = new Set();
+  for (let d = 1; d <= 60; d++) {
+    const g = dailyGame(`2026-12-${String(d).padStart(2, "0")}`, ids);
+    assert.notEqual(g.me, g.them);
+    assert.ok(ids.includes(g.me) && ids.includes(g.them));
+    assert.ok(Number.isInteger(g.seed) && g.seed > 0);
+    seen.add(`${g.me}-${g.them}-${g.seed}`);
+  }
+  assert.ok(seen.size > 50, "days differ");
+  assert.notEqual(dailyGame("2026-12-14", ids).seed, dailyGame("2026-12-15", ids).seed);
+  assert.deepEqual(dailyGame("2026-12-14", ["x", "y"]).me === dailyGame("2026-12-14", ["x", "y"]).them, false);
+});

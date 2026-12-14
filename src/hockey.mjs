@@ -1004,3 +1004,14 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   faceoff(0, 0);
   return g;
 }
+
+// The daily game: the same matchup and the same puck luck for everyone on a UTC date ("2026-12-14").
+// Two different teams from the ids given, and a seed for makeHockey. Pro level, 3-minute periods.
+export function dailyGame(date, ids) {
+  let x = 2166136261;
+  for (const ch of `ice-storm:${date}`) x = Math.imul(x ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const next = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0);
+  const i = next() % ids.length;
+  const j = (i + 1 + (next() % (ids.length - 1))) % ids.length;
+  return { me: ids[i], them: ids[j], seed: (next() >>> 1) || 1, level: 1, len: 180 };
+}
