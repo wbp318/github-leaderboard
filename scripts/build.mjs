@@ -162,12 +162,14 @@ const lf = (s) => s.replace(/\r\n?/g, "\n");
 // it offline run the same code. And Ice Storm's hockey (src/hockey.mjs), into the game's script, so
 // the page plays the same game test/hockey.test.mjs does.
 const musicCode = lf(readFileSync(new URL("../src/music.mjs", import.meta.url), "utf8")).replace(/^export /gm, "");
+const moversCode = lf(readFileSync(new URL("../src/movers.mjs", import.meta.url), "utf8")).replace(/^export /gm, "");
 const hockeyCode = lf(readFileSync(new URL("../src/hockey.mjs", import.meta.url), "utf8")).replace(/^export /gm, "");
 
 const tpl = lf(readFileSync(new URL("../web/template.html", import.meta.url), "utf8"));
 const page = tpl
   .replace("/*__DECODE_GEO__*/", () => decodeGeo)
   .replace("/*__MUSIC__*/", () => musicCode)
+  .replace("/*__MOVERS__*/", () => moversCode)
   .replace("/*__HOCKEY__*/", () => hockeyCode)
   .replace("/*__DATA__*/null", () => JSON.stringify(data).replace(/</g, String.fromCharCode(92) + "x3c"));
 // The Content Security Policy: what the page may load and run. Scripts only from the page itself,
