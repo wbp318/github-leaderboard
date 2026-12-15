@@ -27,6 +27,12 @@ const NUMS = [[19, 27, 9, 4, 44, 31], [91, 13, 88, 2, 55, 1]];
 // change, made at the next whistle; the longer a shift, the slower the skaters (up to 10%).
 const NUMS2 = [[17, 22, 12, 6, 8, 31], [10, 21, 19, 5, 77, 1]];
 export const SHIFT = 40;
+// A minor penalty: a quarter of a period in the box (30 to 75 s), and a power-play goal ends it. A side
+// is never more than two men short.
+export const penaltyTime = (periodLen) => Math.round(Math.min(75, Math.max(30, periodLen * 0.25)));
+export const FOULS = { interference: "Interference", boarding: "Boarding", delay: "Delay of game" };
+// A puck above this at the boards goes over the glass.
+export const GLASS = 6;
 const VMAX = 27, GRAV = 32, TAU = Math.PI * 2;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -114,7 +120,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   const g = {
     t: 0, period: 1, periodLen, clock: periodLen, score: [0, 0], shots: [0, 0], phase: "faceoff", phaseT: 0, human, level, skaters, goalies, puck,
     user: null, input: { mx: 0, my: 0, pass: false, shoot: false, burst: false }, was: {}, events: [], dot: [0, 0], next: [0, 0], fo: null,
-    shotId: 0, lastSave: -9, winner: -1, oneTimer: 0, oneTimerCue: false, chase: [null, null], nearer: 0, marks: new Map(), step, att, blade,
+    shotId: 0, lastSave: -9, winner: -1, pen: [[], []], touchT: -9, ice: null, oneTimer: 0, oneTimerCue: false, chase: [null, null], nearer: 0, marks: new Map(), step, att, blade,
   };
   const emit = (k, o = {}) => {
     g.events.push({ k, t: g.t, ...o });
@@ -140,6 +146,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       const crew = skaters.filter((s) => s.team === t);
       if (Math.max(...crew.map((s) => s.shift)) < SHIFT) continue;
       for (const s of crew) {
+        if (s.box > 0) continue;
         s.line = 1 - s.line;
         s.num = (s.line ? NUMS2 : NUMS)[t][s.i];
         Object.assign(s, { shift: 0, stam: 1, tired: false });
@@ -155,6 +162,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     g.fo = null;
     g.oneTimer = 0;
     for (const s of skaters) {
+      if (s.box > 0) continue;
       const a = att(s.team), [u, v] = FO_SPOT[s.role];
       s.x = clamp(fx + a * u, -82, 82);
       s.y = fy + a * v;
@@ -167,7 +175,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       Object.assign(gl, { x: -a * (RINK.GOAL - 2.2), y: 0, vx: 0, vy: 0, face: a > 0 ? 0 : Math.PI, react: 0, judged: false, save: 0 });
     }
     Object.assign(puck, { x: fx, y: fy, z: 3.5, vx: 0, vy: 0, vz: 0, owner: null, last: null, prev: null, pass: null, shot: null, net: 0, still: 0 });
-    if (human) g.user = skaters.find((s) => s.team === 0 && s.role === "C");
+    if (human) g.user = skaters.find((s) => s.team === 0 && s.role === "C" && !(s.box > 0)) ?? skaters.find((s) => s.team === 0 && !(s.box > 0));
     emit("faceoff", { x: fx, y: fy });
   }
   // The referee drops the puck, and the centres swipe at it: whoever's first wins it back to a defenceman.
@@ -223,6 +231,9 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
 
   // ---------------------------------------------------------------- the puck changing hands
   function touch(s) {
+    g.touchT = g.t;
+    s.puckT = g.t;
+    g.ice = null;
     if (puck.last !== s) {
       puck.prev = puck.last;
       puck.last = s;
@@ -298,6 +309,9 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     emit("pass", { team: s.team });
   }
   function release(s, bx, by, vx, vy, vz) {
+    s.puckT = g.t;
+    // From behind the centre line, untouched past the far goal line, it is icing (see free()).
+    g.ice = s.role !== "G" && bx * att(s.team) < 0 ? { team: s.team } : null;
     const p = { x: bx, y: by };
     boards(p, 0.3);
     nets(p, 0.3);
@@ -331,6 +345,12 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   // Out of trouble: a hard one off the boards, up the ice.
   function clear(s) {
     const a = att(s.team), [bx, by] = blade(s);
+    // Now and then a high one at the nearer side boards, which can go over the glass.
+    if (R() < 0.12) {
+      const side = by === 0 ? (R() < 0.5 ? 1 : -1) : Math.sign(by);
+      const ang = Math.atan2(side * (RINK.W + 4) - by, a * 20);
+      return (release(s, bx, by, Math.cos(ang) * 56, Math.sin(ang) * 56, 22), emit("shot", { team: s.team, kind: "clear", power: 0.8 }));
+    }
     const ang = Math.atan2((R() < 0.5 ? 1 : -1) * 30 - by, a * 95 - bx);
     release(s, bx, by, Math.cos(ang) * 68, Math.sin(ang) * 68, 2);
     emit("shot", { team: s.team, kind: "clear", power: 0.6 });
@@ -633,6 +653,11 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
 
   // ---------------------------------------------------------------- moving
   function skate(s, dt) {
+    if (s.box > 0) {
+      s.down = 99;
+      s.vx = s.vy = 0;
+      return;
+    }
     s.lungeCd -= dt;
     s.lunge = Math.max(0, s.lunge - dt);
     s.swing = Math.max(0, s.swing - dt);
@@ -692,6 +717,61 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     h.vx *= 0.55;
     h.vy *= 0.55;
     emit("hit", { team: h.team, force: Math.min(1, force / 30), x: v.x, y: v.y });
+    foul(v, h, force);
+  }
+  // ---------------------------------------------------------------- penalties
+  // A check is clean on the player with the puck, or who had it a moment ago. On anyone else it is
+  // interference, and a very hard one into the boards is boarding. The referee does not see them all.
+  const PEN = penaltyTime(periodLen);
+  function foul(v, h, force) {
+    if (g.phase !== "live" || h.box > 0 || v.box > 0 || g.pen[h.team].length >= 2) return;
+    const clean = puck.owner === v || g.t - (v.puckT ?? -9) < 1;
+    const boards = Math.abs(v.y) > RINK.W - 4 || Math.abs(v.x) > RINK.L - 6;
+    let kind = null, p = 0;
+    if (!clean) [kind, p] = ["interference", 0.75];
+    else if (boards && force > 26) [kind, p] = ["boarding", 0.5];
+    if (kind && R() < p) sendToBox(h, kind, v);
+  }
+  // Over the glass: the last player to touch it from his own end is penalised for delay of game; from
+  // anywhere else it is only a faceoff.
+  function overTheGlass() {
+    const last = puck.last, T = last?.team, a = T === undefined ? 0 : att(T);
+    g.ice = null;
+    emit("out", { team: T ?? -1 });
+    const own = last && last.role !== "G" && last.x * a < -RINK.BLUE && !(last.box > 0);
+    puck.vx = puck.vy = puck.vz = 0;
+    if (own && g.pen[T].length < 2) return sendToBox(last, "delay", null, puck.y >= 0 ? 1 : -1);
+    whistle(...nearestDot(puck.x, puck.y));
+  }
+  // The box: just past the boards at the middle, a side each.
+  const boxSpot = (t) => [t === 0 ? -9 : 9, RINK.W + 3.5];
+  function sendToBox(h, kind, v, side = 0) {
+    const [bx, by] = boxSpot(h.team);
+    if (puck.owner === h) loose(h, 0, 0);
+    Object.assign(h, { box: PEN, down: 99, lunge: 0, wind: 0, burst: false, vx: 0, vy: 0, x: bx, y: by });
+    g.pen[h.team].push({ s: h, left: PEN, kind });
+    emit("penalty", { team: h.team, by: h.num, kind, time: PEN, on: v?.num ?? null });
+    if (human && g.user === h) {
+      const near = closest(0);
+      if (near) setUser(near);
+    }
+    // The faceoff is in the offender's end, at the dot on the victim's side.
+    whistle(-att(h.team) * RINK.DOTX, (side || (v && v.y < 0 ? -1 : 1)) * RINK.DOTY);
+  }
+  function leaveBox(p, scored) {
+    const s = p.s, a = att(s.team);
+    g.pen[s.team].splice(g.pen[s.team].indexOf(p), 1);
+    Object.assign(s, { box: 0, down: 0, vx: 0, vy: 0, x: -a * 30, y: RINK.W - 4, face: a > 0 ? 0 : Math.PI, shift: 0, stam: 1, tired: false, cool: 0.5 });
+    emit("penaltyEnd", { team: s.team, by: s.num, scored: !!scored });
+  }
+  function penalties(dt) {
+    for (const t of [0, 1]) {
+      for (const p of [...g.pen[t]]) {
+        p.left -= dt;
+        p.s.box = Math.max(0.001, p.left);
+        if (p.left <= 0) leaveBox(p, false);
+      }
+    }
   }
   function collide() {
     const all = [...skaters, ...goalies];
@@ -801,6 +881,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   }
   // A loose puck at the goalie's feet: he passes it out to a defenceman if no one's near, or covers it.
   function goalieGets(gl) {
+    g.ice = null;
     const a = att(gl.team);
     const near = skaters.some((s) => s.team !== gl.team && s.down <= 0 && dist(s, gl) < 10);
     const ds = skaters.filter((s) => s.team === gl.team && s.down <= 0 && s.role[1] === "D").sort((x, y) => dist(x, gl) - dist(y, gl));
@@ -849,12 +930,20 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
         continue;
       }
       const nb = boards(puck, 0.15);
+      if (nb && puck.z > GLASS && g.phase === "live") return overTheGlass();
       if (nb) {
         const hit = bounce(puck, nb, 0.6, 0.92);
         if (hit > 12) emit("board", { v: Math.min(1, hit / 90), x: puck.x, y: puck.y });
       }
       goalFrame(px, py);
       if (g.phase !== "live" || puck.net) continue;
+      // Icing: sent from behind the centre line, untouched across the far goal line, outside the net.
+      if (g.ice && g.pen[g.ice.team].length === 0 && puck.x * att(g.ice.team) > RINK.GOAL + 0.01 && Math.abs(puck.y) > RINK.MOUTH + 0.5) {
+        const T = g.ice.team;
+        g.ice = null;
+        emit("icing", { team: T });
+        return whistle(-att(T) * RINK.DOTX, (puck.y >= 0 ? 1 : -1) * RINK.DOTY);
+      }
       for (const gl of goalies) if (!puck.owner && g.phase === "live") judge(gl);
       if (!puck.owner && g.phase === "live") sticks();
     }
@@ -905,6 +994,9 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     const assist = by && puck.prev?.team === sc && puck.prev !== by && puck.prev.role !== "G" ? puck.prev : null;
     puck.net = s;
     puck.owner = null;
+    // A goal against a side with men in the box ends the minor that has run longest.
+    const shorthanded = g.pen[1 - sc];
+    if (shorthanded.length) leaveBox(shorthanded.reduce((a, b) => (b.left < a.left ? b : a)), true);
     g.phase = "goal";
     g.phaseT = 0;
     g.scorer = by;
@@ -921,6 +1013,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       if (d < bd) [best, bd] = [s, d];
     }
     if (!best) return;
+    g.ice = null; // any stick on it, taken or glanced off, is a touch
     const s = best, rel = Math.hypot(puck.vx - s.vx, puck.vy - s.vy), ps = puck.pass;
     const mine = ps?.to === s, theirs = ps && ps.from.team !== s.team;
     const stealK = human && s === g.user ? 1.2 : team[s.team].steal;
@@ -967,7 +1060,8 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       return endPeriod();
     }
     roles();
-    for (const s of skaters) s.shift += dt;
+    for (const s of skaters) if (!(s.box > 0)) s.shift += dt;
+    penalties(dt);
     for (const s of skaters) {
       if (s.down > 0) continue;
       if (human && s === g.user) continue;
