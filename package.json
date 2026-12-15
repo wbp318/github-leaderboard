@@ -23,5 +23,8 @@
     "url": "https://github.com/wbp318/github-leaderboard.git"
   },
   "homepage": "https://wbp318.github.io/github-leaderboard/",
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "playcanvas": "^2.24.4"
+  }
 }
