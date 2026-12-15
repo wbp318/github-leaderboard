@@ -290,7 +290,7 @@ check((await lit(phone)) > 1000, "the tornado draws on a phone");
     }, i);
   const start = await viewNow();
   const [first, second, down] = await kb.evaluate((top) => {
-    const by = [...(top === "us" ? D.divisions : D.states.filter((s) => s.counted))].sort((a, b) => b.total - a.total);
+    const by = [...(top === "us" ? D.divisions : D.states.filter((s) => s.counted))].sort((a, b) => (b.all ?? b).total - (a.all ?? a).total); // the tornado counts everyone found
     return [by[0].name, by[1].name, top === "us" ? `division:${by[1].name}` : `state:${by[1].ab}`];
   }, start);
 
