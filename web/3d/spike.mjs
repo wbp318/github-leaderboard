@@ -486,22 +486,18 @@ function makeHumanoid(s, goalie) {
     piece(`foot_${sd}`, "box", mat("#d6dee7", { gloss: 0.95, metalness: 0.9 }), f.clone().add(W(0, -0.115, 0.08)), [0.38 * m, 0.02 * m, 0.016 * m]);
   }
   piece("pelvis", "sphere", sDark, P("pelvis").add(W(0, 0.04, 0)), [0.26 * m, 0.2 * m, 0.38 * m]);
-  // The stick, in the hand it is held with: a shaft to the ice and a blade.
+  // The stick: a shaft from the hand to the game's own blade position, and a blade flat on the ice.
+  // Both are placed every frame (poseHumanoid), so the blade is always where the puck is carried.
   const hs = s.hand >= 0 ? "r" : "l";
-  const hp = P(`hand_${hs}`), tip = hp.clone().add(W(0.0, -0.95, 0.95));
-  const stickPivot = new pc.Entity();
-  root.addChild(stickPivot);
-  stickPivot.setPosition(hp.clone().add(tip).mulScalar(0.5));
-  stickPivot.lookAt(tip);
-  const slen = hp.distance(tip);
-  add(stickPivot, "cylinder", mat("#1b1f26", { gloss: 0.65 }), [0, 0, 0], [0.03 * m, slen * 1.08, 0.03 * m], [90, 0, 0]);
-  add(stickPivot, "box", mat("#101318", { gloss: 0.5 }), [0, -0.01 * m, -slen * 0.55], [0.03 * m, 0.04 * m, 0.3 * m], [0, 0, 0]);
-  fit(`hand_${hs}`, stickPivot);
+  const stickPivot = node(world);
+  const shaft = add(stickPivot, "cylinder", mat("#1b1f26", { gloss: 0.65 }), [0, 0, 0], [0.03 * m, 1, 0.03 * m], [90, 0, 0]);
+  const blade = add(world, "box", mat(goalie ? "#d9d9d9" : "#101318", { gloss: 0.5 }), [0, 0.05, 0], [0.34 * m, 0.035 * m, 0.07 * m]);
+  void shaft;
   if (goalie) {
     piece(`hand_${hs === "r" ? "l" : "r"}`, "box", mat("#f3f5f7", { gloss: 0.5 }), P(`hand_${hs === "r" ? "l" : "r"}`).add(W(0, 0, 0.06)), [0.07 * m, 0.24 * m, 0.2 * m]);
   }
   const thighLen = P("thigh_l").distance(P("calf_l")), calfLen = P("calf_l").distance(P("foot_l"));
-  const rig = { root, body, inst, bone, rest, humanoid: true, goalie, m, thighLen, calfLen };
+  const rig = { root, body, inst, bone, rest, humanoid: true, goalie, m, thighLen, calfLen, stick: { pivot: stickPivot, shaft, blade, hs } };
   if (!FLEX) FLEX = detectFlex(rig); // at the bind pose, with the skater at the origin facing +X
   return rig;
 }
@@ -558,6 +554,19 @@ function poseHumanoid(p, s) {
     p.body.setLocalEulerAngles(0, 0, 0);
     p.body.setLocalPosition(0, 0, 0);
   }
+  // The stick: from the hand to where the game puts the blade, which lies flat on the ice.
+  p.root.syncHierarchy();
+  const hand = p.bone[`hand_${p.stick.hs}`].getPosition().clone();
+  let bx, by;
+  if (p.goalie) [bx, by] = [s.x + Math.cos(s.face) * 2.8, s.y + Math.sin(s.face) * 2.8];
+  else [bx, by] = game.blade(s);
+  const tip = new pc.Vec3(bx, 0.07, by);
+  const len = hand.distance(tip);
+  p.stick.pivot.setPosition(hand.clone().add(tip).mulScalar(0.5));
+  p.stick.pivot.lookAt(tip);
+  p.stick.shaft.setLocalScale(0.03 * p.m, len, 0.03 * p.m);
+  p.stick.blade.setPosition(bx + Math.cos(s.face) * 0.2, 0.07, by + Math.sin(s.face) * 0.2);
+  p.stick.blade.setEulerAngles(0, (-s.face * 180) / Math.PI, 0);
 }
 function makeSkater(s, goalie) {
   if (modelAsset && isHumanoid) return makeHumanoid(s, goalie);
