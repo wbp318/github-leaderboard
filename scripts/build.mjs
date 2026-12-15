@@ -10,7 +10,7 @@
 //                    to see if there is a newer one, and us-counties.js, the county map's shapes
 //   BADGES=0         no badges (for test builds)
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -200,6 +200,15 @@ const CSP = [
 ].join("; ");
 if (!page.includes('content="__CSP__"')) throw new Error("web/template.html has lost its Content-Security-Policy placeholder");
 writeFileSync(out, page.replace('content="__CSP__"', `content="${CSP}"`));
+// The 3D view, loaded by the page only when asked for: the renderer, the PlayCanvas engine (MIT, vendored),
+// and the CC0 player model. Copied beside the page, so they are served from the same place.
+{
+  const to = new URL("3d/", out);
+  mkdirSync(to, { recursive: true });
+  cpSync(new URL("../web/3d/view.mjs", import.meta.url), new URL("view.mjs", to));
+  cpSync(new URL("../web/3d/vendor/", import.meta.url), new URL("vendor/", to), { recursive: true });
+  cpSync(new URL("../web/3d/models/humanoid/", import.meta.url), new URL("models/humanoid/", to), { recursive: true });
+}
 writeFileSync(new URL("version.txt", out), `${data.generated}
 `);
 const kb = (n) => `${Math.round(n / 1024)} KB`;
