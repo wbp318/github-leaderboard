@@ -102,9 +102,9 @@ const states = STATES.map(([ab, name, region, division]) => {
   return { ab, name, region, division, counted: !SCOPE || SCOPE.has(ab), listing: cands[ab]?.total ?? 0, ...agg(list.filter((p) => p.fair)), all: agg(list) };
 });
 const regionNames = ["Northeast", "Midwest", "South", "West"];
-const regions = regionNames.map((r) => ({ name: r, ...agg(fair.filter((p) => p.region === r)) })).filter((r) => r.people > 0);
+const regions = regionNames.map((r) => ({ name: r, ...agg(fair.filter((p) => p.region === r)), all: agg(people.filter((p) => p.region === r)) })).filter((r) => r.people > 0);
 const divisionNames = [...new Set(STATES.map((s) => s[3]))];
-const divisions = divisionNames.map((d) => ({ name: d, region: STATES.find((s) => s[3] === d)[2], ...agg(fair.filter((p) => p.division === d)) })).filter((d) => d.people > 0);
+const divisions = divisionNames.map((d) => ({ name: d, region: STATES.find((s) => s[3] === d)[2], ...agg(fair.filter((p) => p.division === d)), all: agg(people.filter((p) => p.division === d)) })).filter((d) => d.people > 0);
 const us = agg(fair);
 // Each state county by county: a row for each county with someone counted, by FIPS code, then one
 // for everyone who named only the state (fips ""). fp is the state's FIPS code, n its count of counties.

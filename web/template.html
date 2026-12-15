@@ -859,12 +859,13 @@ function renderYou() {
 // the rest would be just one).
 const RING_COUNTIES = 24;
 const ringCut = (n) => (n > RING_COUNTIES + 1 ? RING_COUNTIES : n);
-const sumRows = (list, label, drill) => ({
+// The tornado counts everyone found (list.all), not just the sample the tables compare on.
+const sumRows = (list, label, drill) => (list = list.all ?? list, {
   label, drill,
   left: list.commits, right: Math.max(0, list.total - list.commits),
   total: list.total, people: list.people,
   sub: `${short(list.total)} contributions · ${fmt(list.people)} people`,
-});
+}));
 function viewRows(view) {
   const [kind, val] = view.split(":");
   if (kind === "all") {
