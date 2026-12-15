@@ -315,7 +315,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 98
 #hockey { margin-top: 18px; }
 .arcade { position: relative; max-width: 880px; background: #05070d; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
 /* The 3D view sits under the 2D canvas, which stays on top (clear, with the scoreboard and cards drawn on it) so the keys and the touch pad keep working. */
-#game3d { position: absolute; left: 8px; top: 8px; width: calc(100% - 16px); aspect-ratio: 16 / 10; border-radius: 4px; background: #04060b; }
+#game3d { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); border-radius: 4px; background: #04060b; }
 .arcade.is3d #game { position: relative; z-index: 1; background: transparent; }
 #game { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 4px; background: #000; cursor: pointer; }
 #game[data-state="playing"] { cursor: default; }
