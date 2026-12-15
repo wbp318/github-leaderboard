@@ -27,7 +27,7 @@ const NUMS = [[19, 27, 9, 4, 44, 31], [91, 13, 88, 2, 55, 1]];
 // change, made at the next whistle; the longer a shift, the slower the skaters (up to 10%).
 const NUMS2 = [[17, 22, 12, 6, 8, 31], [10, 21, 19, 5, 77, 1]];
 export const SHIFT = 40;
-const VMAX = 25, GRAV = 32, TAU = Math.PI * 2;
+const VMAX = 27, GRAV = 32, TAU = Math.PI * 2;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const angTo = (a, b) => {
@@ -665,7 +665,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
         if (wm > vmax) (wx *= vmax / wm), (wy *= vmax / wm);
         const dvx = wx - s.vx, dvy = wy - s.vy, dv = Math.hypot(dvx, dvy), sp = Math.hypot(s.vx, s.vy);
         const braking = dvx * s.vx + dvy * s.vy < -0.5 * sp * dv;
-        const acc = (braking ? 58 : 34) * dt;
+        const acc = (braking ? 66 : 40) * dt;
         if (dv > acc) {
           s.vx += (dvx / dv) * acc;
           s.vy += (dvy / dv) * acc;
@@ -1027,7 +1027,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
         break;
       case "whistle":
         coast(dt);
-        if (g.phaseT > 1.5) faceoff(...g.next);
+        if (g.phaseT > 1.2) faceoff(...g.next);
         break;
       case "break":
         coast(dt);

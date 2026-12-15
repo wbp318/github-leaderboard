@@ -298,22 +298,24 @@ test("a pass across the slot catches the goalie moving, and his rebounds go to t
 test("a long shift tires a line, and the next whistle sends out the other one", async () => {
   const { SHIFT } = await import("../src/hockey.mjs");
   const speedAfter = (shift) => {
-    const g = makeHockey({ seed: 3, human: false });
+    const g = makeHockey({ seed: 3, human: true });
     until(g, (x) => x.phase === "live", 5);
     clear(g);
     const s = g.skaters[2];
-    Object.assign(s, { x: -60, y: 0, vx: 0, vy: 0, shift, want: [40, 0] });
+    Object.assign(s, { x: -80, y: 0, vx: 0, vy: 0, shift });
+    g.user = s;
     g.puck.owner = g.skaters[7];
-    for (let i = 0; i < 60; i++) {
-      s.want = [40, 0];
-      s.burst = false;
+    let top = 0;
+    for (let i = 0; i < 90; i++) {
+      g.input = { mx: 1, my: 0, pass: false, shoot: false, burst: false };
       s.shift = shift;
       g.step(STEP);
-      s.want = [40, 0];
+      top = Math.max(top, Math.hypot(s.vx, s.vy));
     }
-    return Math.hypot(s.vx, s.vy);
+    return top;
   };
-  assert.ok(speedAfter(75) < speedAfter(0) * 0.95, "a skater 75 s into a shift is slower");
+  const [slow, fresh] = [speedAfter(75), speedAfter(0)];
+  assert.ok(slow < fresh * 0.95, `a skater 75 s into a shift is slower (${slow} vs ${fresh})`);
 
   const g = makeHockey({ seed: 3, human: true });
   until(g, (x) => x.phase === "live", 5);
