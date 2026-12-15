@@ -860,7 +860,7 @@ const sumRows = (list, label, drill) => (list = list.all ?? list, {
   left: list.commits, right: Math.max(0, list.total - list.commits),
   total: list.total, people: list.people,
   sub: `${short(list.total)} contributions · ${fmt(list.people)} people`,
-}));
+});
 function viewRows(view) {
   const [kind, val] = view.split(":");
   if (kind === "all") {
