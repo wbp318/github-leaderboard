@@ -5596,6 +5596,9 @@ function happenings() {
       case "net":
         SFX.net();
         break;
+      case "change":
+        if (e.team === 0) shout("LINE CHANGE", "FRESH LEGS", "#f2b705", 1.4);
+        break;
       case "whistle":
         SFX.whistle();
         if (!G.organNext) G.organNext = ["climb", "clap", "climb"][(Math.random() * 3) | 0];
