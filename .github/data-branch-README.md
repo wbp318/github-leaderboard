@@ -6,6 +6,18 @@ This branch holds the data behind the [GitHub Contribution Tornado](https://wbp3
 - **Don't merge it.** It shares no history with `main`, and keeping several megabytes of daily data out of `main` keeps clones small and the history readable. Ignore GitHub's "Compare & pull request" banner for this branch.
 - **Don't delete it.** Each daily run starts from it; without it the next run collects everything from scratch.
 
+## How it is made
+
+```mermaid
+flowchart LR
+    main["main: code and docs"] --> run["Refresh workflow<br/>every day, about 4:23 a.m. Central"]
+    data["this branch: yesterday's data"] --> run
+    run --> collect["Collect what has gone stale<br/>from GitHub"]
+    collect --> build["Audit, add the day to history, build the page"]
+    build --> save["One fresh commit here"]
+    build --> pages["Published to GitHub Pages"]
+```
+
 ## What is here
 
 | File | What it is |

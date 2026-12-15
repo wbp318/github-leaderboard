@@ -1,5 +1,7 @@
 # Player models for the 3D mode
 
+The live 3D view uses the CC0 humanoid in `humanoid/` (licence beside it). The notes below are for trying a different model in the spike page.
+
 Drop a rigged hockey player here as `player.glb` and open
 `/web/3d/spike.html?model=/web/3d/models/player.glb`. With no model, the page draws the built-in
 shapes instead.

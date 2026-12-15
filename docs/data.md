@@ -97,6 +97,16 @@ One record a day of what the page showed for each state, for the sparklines in t
 
 ### Who is looked up
 
+```mermaid
+flowchart TD
+    prof["profiles.json: everyone found"] --> pushed{"Pushed code in<br/>the last year?"}
+    pushed -->|no| skip["Not looked up"]
+    pushed -->|yes| rank{"Among the state's 80<br/>by repositories and followers?"}
+    rank -->|yes| daily["Looked up every day<br/>tier d: the states' sample"]
+    rank -->|"no, up to 1,000 a state"| weekly["Looked up once a week<br/>tier w: county views and the tornado"]
+    added["The viewer and Add me people"] --> daily
+```
+
 States are compared on the same sample everywhere: the 80 people in each who pushed code in the last year and score highest on public repositories and followers. They are looked up every day. A county view needs more than that, so everyone else who pushed in the last year is looked up too, the likeliest-busiest first, up to 1,000 a state (`ALL_ACTIVE`), once a week ([src/schedule.mjs](../src/schedule.mjs)). Each of them has a weekday, worked out from their login, so about a seventh come up each day; anyone whose day was missed is made up the next run. Those extra people count only in their own state's view and its counties, never when states are compared.
 
 People never looked up before wait for a run with room: at most 3,000 are added a run (`NEW_MAX`), so when the weekly tier grew in November 2026 from the five county states to every state, about 15,000 new people took five daily runs to fill in.
