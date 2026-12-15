@@ -62,6 +62,18 @@ Anything else, including "Remote", "Earth", "Georgia" next to Tbilisi, and two p
 
 Every state goes down to the county (Louisiana's are parishes, and Alaska's boroughs), for people already placed in the state. [src/counties.mjs](../src/counties.mjs) reads the location and gives the county's 5-digit FIPS code. The lists run only for people already in the state, so a town that shares its name with one in another state (Monroe, Jackson, Columbus) is safe there.
 
+```mermaid
+flowchart TD
+    p["A person already placed in a state"] --> hand{"One of LA, MS, AL, AR, TN?"}
+    hand -->|yes| file["The state's own file in src/counties/:<br/>a county named in full, else the longest town or university"]
+    hand -->|no| census["Census place names (us.json) and aliases.mjs:<br/>a county named in full, else the place named nearest the state"]
+    file --> gap
+    census --> gap["Post offices and unincorporated communities<br/>fill the gaps last"]
+    gap --> got{"A county found?"}
+    got -->|yes| fips["Its 5-digit FIPS code"]
+    got -->|no| none["County not given"]
+```
+
 Louisiana, Mississippi, Alabama, Arkansas, and Tennessee read each state's hand-written file in [src/counties/](../src/counties/):
 
 1. **A county named in full wins**: "East Carroll Parish", "Jackson County", "Jackson Co.". So "Jackson County, MS" is on the coast, not in the city of Jackson.

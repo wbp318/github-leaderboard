@@ -39,6 +39,7 @@ Open `site/leaderboard.html` in a browser. Change [web/template.html](web/templa
 | [scripts/fetch-data.mjs](scripts/fetch-data.mjs) | Downloads the latest data from the `data` branch. |
 | [scripts/add-me.mjs](scripts/add-me.mjs) | Checks an "Add me" request and writes the bot's reply. |
 | [web/template.html](web/template.html) | The page: the canvas tornado, the map, the tables, and Ice Storm, the hockey game near the top (under the county map), all in one file. The game is the last script, in a block of its own: the camera, the rink, the players, the crests, the sound, and the keys, controller, and touch pad. |
+| [web/3d/view.mjs](web/3d/view.mjs) | Ice Storm's optional 3D view: draws the game the page steps with PlayCanvas (vendored in `web/3d/vendor`, MIT) and a CC0 humanoid. The build copies `web/3d/` beside the page, the page imports it only when **3D view** is pressed, and it needs WebGL. |
 | [src/hockey.mjs](src/hockey.mjs) | Ice Storm's hockey: the rink, the skating and the puck, the computer's players and goalies, and the rules. The build copies it into the game's script. |
 | [test/states.test.mjs](test/states.test.mjs) | Locations and where they belong. |
 | [test/counties.test.mjs](test/counties.test.mjs) | Locations and the county or parish they name. |
@@ -112,6 +113,18 @@ CI ([refresh.yml](.github/workflows/refresh.yml)) checks every pull request:
 | A full build, then the page in a real browser: it loads, the tornado draws, Find yourself and "where you'd rank" work, Share my ranks draws a picture and its badge matches the page, the game plays from the keyboard and on a touch phone, nothing scrolls sideways on a phone, no script errors | `npm run build && npm run e2e` |
 
 The browser test needs Playwright, which is deliberately not a dependency: install it once with `npm i --no-save --no-package-lock playwright && npx playwright install chromium`. Please keep the project dependency-free, working at phone width, and free of third-party scripts: the page's Content Security Policy, written by `scripts/build.mjs`, refuses any script, request, or image host it doesn't name (see [docs/optimjack.md](docs/optimjack.md)).
+
+```mermaid
+flowchart LR
+    pr["Your pull request"] --> t["npm test"]
+    pr --> l["check:links and actionlint"]
+    pr --> d["check:data"]
+    t --> b["Full build"]
+    l --> b
+    d --> b
+    b --> e["The page in a real browser"]
+    e --> ok["Green: a maintainer merges,<br/>and the merge deploys the page"]
+```
 
 [Dependabot](.github/dependabot.yml) keeps the workflows' actions up to date, and CodeQL scans the code.
 
