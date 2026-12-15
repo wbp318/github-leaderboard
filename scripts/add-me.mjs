@@ -55,6 +55,17 @@ If your location does name a US state and I misread it, please [tell us](${REPO}
     return ["already", `@${name}, you are already on the leaderboard, in ${stateName}. [See your ranks](${ranksLink(name)}).`];
   }
 
+  // Each "added" starts a full refresh, so someone who was already added once (their issue carries
+  // the "added" label) is not added again until that refresh has placed them, however many issues they open.
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (repo) {
+    const q = new URLSearchParams({ labels: "added", creator: name, state: "all", per_page: "1" });
+    const prior = await fetch(`https://api.github.com/repos/${repo}/issues?${q}`, { headers });
+    if (prior.ok && (await prior.json()).length) {
+      return ["already", `@${name}, you have already asked to be added, and the refresh that places you may still be running. [See your ranks](${ranksLink(name)}) in a few minutes.`];
+    }
+  }
+
   return [
     "added",
     `Adding you, @${name}! Your profile location, ${quote(user.location)}, places you in **${stateName}**.

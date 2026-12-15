@@ -6,3 +6,7 @@ site/badge/
 site/version.txt
 site/us-counties.js
 web/3d/models/*.glb
+
+# Built copy of web/3d (scripts/build.mjs), and local Claude Code settings
+site/3d/
+.claude/settings.local.json
