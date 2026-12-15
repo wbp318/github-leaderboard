@@ -91,7 +91,11 @@ const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 // ---------------------------------------------------------------- an optional player model
 // A glTF/GLB with a skeleton and animations replaces the built-in shapes. Its height is scaled to
 // SIZE feet; the clips named like idle/glide/skate/run/walk are played by the skater's speed.
-const modelUrl = q.get("model");
+// With no ?model=, the CC0 humanoid in models/humanoid (Quaternius, Universal Base Characters) is
+// used; ?model=basic draws the built-in shapes, and any other URL is a GLB of your own.
+const HUMANOID = "/web/3d/models/humanoid/humanoid.gltf";
+const modelUrl = q.get("model") === "basic" ? null : q.get("model") || HUMANOID;
+const isHumanoid = modelUrl === HUMANOID;
 const MODEL_YAW = Number(q.get("yaw")) || 0;
 const MODEL_SIZE = Number(q.get("size")) || 6.4;
 let modelAsset = null;
@@ -356,7 +360,207 @@ function makeModelSkater(s, goalie) {
   }
   return { root, body, model: true, inst, clips, pick, playing: -1 };
 }
+// ---------------------------------------------------------------- the humanoid, dressed for hockey
+// The body is a rigged, textured CC0 character with no animation. Each skater gets its own copy,
+// hockey gear fitted to its bones (helmet, jersey, pants, socks, skates, gloves, a stick), and the
+// skeleton is posed in code from the game's own state. The character faces +Z, and the game's
+// forward is +X, so it is turned 90 degrees under the skater's root.
+const BONES = ["pelvis", "spine_01", "spine_02", "spine_03", "Head", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "ball_r"];
+let FLEX = null; // how to turn each bone so its end moves forward (found once, from the first skater)
+const AXES = [new pc.Vec3(1, 0, 0), new pc.Vec3(0, 1, 0), new pc.Vec3(0, 0, 1)];
+function detectFlex(rig) {
+  const out = {};
+  const probe = (bone, distal, dir) => {
+    const b = rig.bone[bone], d = rig.bone[distal];
+    const rest = b.getLocalRotation().clone();
+    b.syncHierarchy();
+    const base = d.getPosition().clone();
+    let best = { score: -1e9, axis: AXES[0], sign: 1 };
+    for (const axis of AXES) for (const sign of [1, -1]) {
+      b.setLocalRotation(rest.clone().mul(new pc.Quat().setFromAxisAngle(axis, sign * 15)));
+      b.syncHierarchy();
+      const delta = d.getPosition().clone().sub(base);
+      const score = delta.dot(dir);
+      if (score > best.score) best = { score, axis, sign };
+    }
+    b.setLocalRotation(rest);
+    b.syncHierarchy();
+    return best;
+  };
+  const fwd = new pc.Vec3(1, 0, 0), up = new pc.Vec3(0, 1, 0), back = new pc.Vec3(-1, 0, 0);
+  for (const sd of ["l", "r"]) {
+    out[`thigh_${sd}`] = probe(`thigh_${sd}`, `foot_${sd}`, fwd);
+    out[`calf_${sd}`] = probe(`calf_${sd}`, `foot_${sd}`, back);
+    out[`foot_${sd}`] = probe(`foot_${sd}`, `ball_${sd}`, up);
+    out[`upperarm_${sd}`] = probe(`upperarm_${sd}`, `hand_${sd}`, fwd);
+    out[`lowerarm_${sd}`] = probe(`lowerarm_${sd}`, `hand_${sd}`, fwd);
+    out[`down_${sd}`] = probe(`upperarm_${sd}`, `hand_${sd}`, new pc.Vec3(0, -1, 0));
+  }
+  for (const n of ["spine_01", "spine_02", "spine_03"]) out[n] = probe(n, "Head", fwd);
+  out.Head = probe("Head", "Head", fwd);
+  return out;
+}
+// The number's plane faces backward (-X), with its text upright when seen from behind.
+const BACK_EULER = (() => {
+  const e = new pc.Quat().setFromEulerAngles(90, 0, 0).mul(new pc.Quat().setFromEulerAngles(0, 0, 90)).getEulerAngles();
+  return [e.x, e.y, e.z];
+})();
+function makeHumanoid(s, goalie) {
+  const kit = TEAM[s.team];
+  // Pants in the darkest of the kit's colours.
+  const lum = (hex) => {
+    const c = col(hex);
+    return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+  };
+  const [main, trim] = [kit.c[0], kit.c[1]];
+  const dark = [...kit.c, "#101214"].sort((a, b) => lum(a) - lum(b))[0];
+  const sMain = mat(main, { gloss: 0.4 }), sTrim = mat(trim, { gloss: 0.4 }), sDark = mat(dark, { gloss: 0.45 });
+  const sPad = mat(goalie ? "#f3f5f7" : dark, { gloss: 0.5 });
+  const root = node(world);
+  const body = node(root);
+  const inst = modelAsset.resource.instantiateRenderEntity({ castShadows: true, receiveShadows: true });
+  body.addChild(inst);
+  const m = (goalie ? 7.9 : 7.3) / 1.81; // feet per metre
+  inst.setLocalScale(m, m, m);
+  inst.setLocalEulerAngles(0, 90 + (Number(q.get("yaw")) || 0), 0);
+  root.syncHierarchy();
+  const bone = {}, rest = {};
+  for (const n of BONES) {
+    bone[n] = inst.findByName(n);
+    rest[n] = bone[n].getLocalRotation().clone();
+  }
+  const P = (n) => bone[n].getPosition().clone();
+  // A world offset from the character's own right, up, and forward.
+  const W = (right, up, fwd) => new pc.Vec3(fwd * m, up * m, -right * m);
+  const fit = (boneName, e) => {
+    root.addChild(e);
+    root.syncHierarchy();
+    const rel = new pc.Mat4().copy(bone[boneName].getWorldTransform()).invert().mul(e.getWorldTransform());
+    e.reparent(bone[boneName]);
+    e.setLocalPosition(rel.getTranslation());
+    e.setLocalRotation(new pc.Quat().setFromMat4(rel));
+    e.setLocalScale(rel.getScale());
+  };
+  const piece = (boneName, shape, material, pos, scale, euler = [0, 0, 0], shadows = true) => {
+    const e = new pc.Entity();
+    e.addComponent("render", { type: shape, material, castShadows: shadows, receiveShadows: true });
+    e.setPosition(pos);
+    e.setEulerAngles(...euler);
+    e.setLocalScale(...scale);
+    fit(boneName, e);
+    return e;
+  };
+  // A capsule laid along a limb, from one bone to the next.
+  const limb = (boneName, a, b, radius, material, longer = 1) => {
+    const pa = P(a), pb = P(b), len = pa.distance(pb) * longer;
+    const pivot = new pc.Entity();
+    root.addChild(pivot);
+    pivot.setPosition(pa.clone().add(pb).mulScalar(0.5));
+    pivot.lookAt(pb);
+    add(pivot, "capsule", material, [0, 0, 0], [radius * 2 * m, len + radius * 2 * m, radius * 2 * m], [90, 0, 0]);
+    fit(boneName, pivot);
+  };
+  // Helmet and visor.
+  const hc = P("Head").add(W(0, 0.1, 0.01));
+  piece("Head", "sphere", mat(goalie ? trim : main, { gloss: 0.75 }), hc, [0.3 * m, 0.285 * m, 0.27 * m]);
+  if (goalie) piece("Head", "sphere", mat("#f3f5f7", { gloss: 0.7 }), hc.clone().add(W(0, -0.02, 0.025)), [0.285 * m, 0.3 * m, 0.265 * m]);
+  else piece("Head", "box", mat("#9fc8e6", { opacity: 0.4, blendType: pc.BLEND_NORMAL, gloss: 0.95 }), hc.clone().add(W(0, -0.03, 0.125)), [0.02 * m, 0.1 * m, 0.19 * m], [0, 0, 6], false);
+  // Jersey: chest, hem, sleeves, shoulders; and the number on the back.
+  const chest = P("spine_02").add(W(0, 0.06, 0));
+  piece("spine_02", "sphere", sMain, chest.clone().add(W(0, 0.07, 0)), [0.33 * m, 0.8 * m, 0.52 * m]);
+  piece("spine_01", "cylinder", sMain, P("spine_01").add(W(0, 0.0, 0)), [0.3 * m, 0.3 * m, 0.46 * m]);
+  piece("spine_01", "cylinder", sTrim, P("spine_01").add(W(0, -0.13, 0)), [0.31 * m, 0.04 * m, 0.47 * m]);
+  piece("spine_03", "cylinder", sTrim, P("spine_03").add(W(0, 0.0, 0)), [0.285 * m, 0.035 * m, 0.45 * m]);
+  const numMap = numberTexture(s.num, trim);
+  piece("spine_02", "plane", mat("#ffffff", { emissive: col("#ffffff"), emissiveMap: numMap, diffuseMap: numMap, opacityMap: numMap, opacityMapChannel: "a", blendType: pc.BLEND_NORMAL, depthWrite: false }), chest.clone().add(W(0, 0.04, -0.175)), [0.3 * m, 1, 0.3 * m], BACK_EULER, false);
+  for (const sd of ["l", "r"]) {
+    piece(`upperarm_${sd}`, "sphere", sMain, P(`upperarm_${sd}`), [0.13 * m, 0.13 * m, 0.13 * m]);
+    limb(`upperarm_${sd}`, `upperarm_${sd}`, `lowerarm_${sd}`, 0.05, sMain);
+    limb(`lowerarm_${sd}`, `lowerarm_${sd}`, `hand_${sd}`, 0.042, sMain, 0.85);
+    piece(`hand_${sd}`, "sphere", sDark, P(`hand_${sd}`).add(W(0, -0.02, 0.01)), [0.115 * m, 0.1 * m, 0.1 * m]);
+    // Pants, socks, and skates.
+    limb(`thigh_${sd}`, `thigh_${sd}`, `calf_${sd}`, goalie ? 0.105 : 0.078, sDark, 1.15);
+    limb(`calf_${sd}`, `calf_${sd}`, `foot_${sd}`, goalie ? 0.105 : 0.052, goalie ? sPad : sMain);
+    const f = P(`foot_${sd}`);
+    piece(`foot_${sd}`, "box", mat("#14181d", { gloss: 0.6 }), f.clone().add(W(0, -0.035, 0.075)), [0.33 * m, 0.14 * m, 0.1 * m]);
+    piece(`foot_${sd}`, "box", mat("#d6dee7", { gloss: 0.95, metalness: 0.9 }), f.clone().add(W(0, -0.115, 0.08)), [0.38 * m, 0.02 * m, 0.016 * m]);
+  }
+  piece("pelvis", "sphere", sDark, P("pelvis").add(W(0, 0.04, 0)), [0.26 * m, 0.2 * m, 0.38 * m]);
+  // The stick, in the hand it is held with: a shaft to the ice and a blade.
+  const hs = s.hand >= 0 ? "r" : "l";
+  const hp = P(`hand_${hs}`), tip = hp.clone().add(W(0.0, -0.95, 0.95));
+  const stickPivot = new pc.Entity();
+  root.addChild(stickPivot);
+  stickPivot.setPosition(hp.clone().add(tip).mulScalar(0.5));
+  stickPivot.lookAt(tip);
+  const slen = hp.distance(tip);
+  add(stickPivot, "cylinder", mat("#1b1f26", { gloss: 0.65 }), [0, 0, 0], [0.03 * m, slen * 1.08, 0.03 * m], [90, 0, 0]);
+  add(stickPivot, "box", mat("#101318", { gloss: 0.5 }), [0, -0.01 * m, -slen * 0.55], [0.03 * m, 0.04 * m, 0.3 * m], [0, 0, 0]);
+  fit(`hand_${hs}`, stickPivot);
+  if (goalie) {
+    piece(`hand_${hs === "r" ? "l" : "r"}`, "box", mat("#f3f5f7", { gloss: 0.5 }), P(`hand_${hs === "r" ? "l" : "r"}`).add(W(0, 0, 0.06)), [0.07 * m, 0.24 * m, 0.2 * m]);
+  }
+  const thighLen = P("thigh_l").distance(P("calf_l")), calfLen = P("calf_l").distance(P("foot_l"));
+  const rig = { root, body, inst, bone, rest, humanoid: true, goalie, m, thighLen, calfLen };
+  if (!FLEX) FLEX = detectFlex(rig); // at the bind pose, with the skater at the origin facing +X
+  return rig;
+}
+function poseHumanoid(p, s) {
+  s = { vx: 0, vy: 0, face: 0, stride: 0, swing: 0, wind: 0, down: 0, hand: 1, ...s };
+  const sp = Math.hypot(s.vx, s.vy);
+  const k = Math.min(1, sp / 24);
+  p.root.setPosition(s.x, 0, s.y);
+  p.root.setEulerAngles(0, (-s.face * 180) / Math.PI, 0);
+  const turn = (name, deg) => {
+    if (LAB && !LAB_POSE) return;
+    const f = FLEX[name];
+    p.bone[name].setLocalRotation(p.rest[name].clone().mul(new pc.Quat().setFromAxisAngle(f.axis, f.sign * deg)));
+  };
+  // The rest pose is a T-pose: lower each arm, then swing it forward.
+  const arm = (sd, fwdDeg) => {
+    const dn = FLEX[`down_${sd}`], fw = FLEX[`upperarm_${sd}`], name = `upperarm_${sd}`;
+    const q1 = new pc.Quat().setFromAxisAngle(dn.axis, dn.sign * 66);
+    const q2 = new pc.Quat().setFromAxisAngle(fw.axis, fw.sign * fwdDeg);
+    p.bone[name].setLocalRotation(p.rest[name].clone().mul(q1).mul(q2));
+  };
+  const ph = Math.sin(s.stride * 2.3);
+  const crouch = p.goalie ? 26 : 12 + 10 * k;
+  const hipL = crouch + ph * 22 * k, hipR = crouch - ph * 22 * k;
+  const kneeL = crouch * 1.6 + Math.max(0, -ph) * 18 * k, kneeR = crouch * 1.6 + Math.max(0, ph) * 18 * k;
+  turn("thigh_l", hipL);
+  turn("thigh_r", hipR);
+  turn("calf_l", kneeL);
+  turn("calf_r", kneeR);
+  turn("foot_l", kneeL - hipL);
+  turn("foot_r", kneeR - hipR);
+  const lean = (p.goalie ? 10 : 8 + 10 * k) + (s.wind > 0 ? 6 : 0);
+  turn("spine_01", lean * 0.4);
+  turn("spine_02", lean * 0.35);
+  turn("spine_03", lean * 0.25);
+  turn("Head", -lean * 0.55);
+  const swing = s.swing > 0 ? 30 * Math.min(1, s.swing / 0.3) : 0, wind = s.wind > 0 ? -25 * Math.min(1, s.wind) : 0;
+  const hold = (s.hand >= 0 ? "r" : "l"), free = hold === "r" ? "l" : "r";
+  if (!(LAB && !LAB_POSE)) {
+    arm(hold, 30 + swing + wind - ph * 6 * k);
+    arm(free, 18 + ph * 8 * k);
+  }
+  turn(`lowerarm_${hold}`, 55 + swing * 0.5);
+  turn(`lowerarm_${free}`, 50);
+  // The crouch lowers the hips: the legs' vertical reach, bent, against standing straight.
+  const rad = (d) => (d * Math.PI) / 180;
+  const reach = (h, kn) => p.thighLen * Math.cos(rad(h)) + p.calfLen * Math.cos(rad(h - kn));
+  const drop = Math.max(0, p.thighLen + p.calfLen - Math.max(reach(hipL, kneeL), reach(hipR, kneeR)));
+  p.inst.setLocalPosition(0, -drop, 0);
+  if (s.down > 0) {
+    p.body.setLocalEulerAngles(0, 0, -84);
+    p.body.setLocalPosition(0, 1.1, 0);
+  } else {
+    p.body.setLocalEulerAngles(0, 0, 0);
+    p.body.setLocalPosition(0, 0, 0);
+  }
+}
 function makeSkater(s, goalie) {
+  if (modelAsset && isHumanoid) return makeHumanoid(s, goalie);
   if (modelAsset) return makeModelSkater(s, goalie);
   const kit = TEAM[s.team];
   const [main, trim, dark] = [kit.c[0], kit.c[1], kit.c[2] ?? "#101214"];
@@ -426,8 +630,13 @@ const puckShadow = add(world, "cylinder", mat("#000000", { opacity: 0.35, blendT
 const cam = new pc.Entity();
 cam.addComponent("camera", { clearColor: col("#04060b"), fov: 40, nearClip: 1, farClip: 700, toneMapping: pc.TONEMAP_ACES });
 app.root.addChild(cam);
-const VIEWS = ["broadcast", "end zone", "overhead"];
-let view = 0, focus = 0, fx = 0;
+const VIEWS = ["broadcast", "end zone", "overhead", "close-up"];
+const startView = Math.max(0, VIEWS.indexOf(q.get("cam")));
+// ?lab=1 freezes the game and stands the skaters in a row in the model's own pose, for judging the
+// fit of the gear; ?lab=1&pose=1 poses them from a sample of the skating pose.
+const LAB = q.get("lab") === "1";
+const LAB_POSE = q.get("pose") === "1";
+let view = startView, focus = 0, fx = 0;
 addEventListener("keydown", (e) => {
   if (e.code === "KeyC") {
     view = (view + 1) % VIEWS.length;
@@ -438,7 +647,7 @@ addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------- the broadcast bar
 const hud = document.getElementById("hud");
 const cams = document.getElementById("cams");
-cams.textContent = `Camera: ${VIEWS[0]} (C)`;
+cams.textContent = `Camera: ${VIEWS[startView]} (C)`;
 hud.innerHTML = `<b class="t0" style="background:${TEAM[0].c[0]};color:${TEAM[0].c[1]}">${TEAM[0].ab}</b><b id="s0">0</b><span id="mid"></span><b id="s1">0</b><b class="t1" style="background:${TEAM[1].c[0]};color:${TEAM[1].c[1]}">${TEAM[1].ab}</b><span id="fps"></span>`;
 const [s0, s1, mid, fpsEl] = ["s0", "s1", "mid", "fps"].map((i) => document.getElementById(i));
 const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
@@ -458,6 +667,7 @@ function poseModel(p, s) {
   if (p.inst.anim) p.inst.anim.speed = sp > 3 ? 0.5 + sp / 20 : 1;
 }
 function pose(p, s, dt, goalie) {
+  if (p.humanoid) return poseHumanoid(p, s);
   if (p.model) return poseModel(p, s);
   const sp = Math.hypot(s.vx, s.vy);
   const k = Math.min(1, sp / 24);
@@ -491,8 +701,12 @@ let acc = 0, frames = 0, since = performance.now();
 app.on("update", (dt) => {
   acc += Math.min(dt, 0.1);
   while (acc >= STEP) {
-    game.step(STEP);
+    if (!LAB) game.step(STEP);
     acc -= STEP;
+  }
+  if (LAB) {
+    game.skaters.forEach((s, i) => Object.assign(s, { x: (i % 5) * 9 - 18, y: i < 5 ? -3 : 3, vx: 0, vy: 0, face: 0, down: 0, stride: 0.5, swing: 0, wind: 0 }));
+    game.goalies.forEach((s, i) => Object.assign(s, { x: i ? 30 : -30, y: 0, vx: 0, vy: 0, face: 0 }));
   }
   game.skaters.forEach((s, i) => pose(skaters[i], s, dt, false));
   game.goalies.forEach((s, i) => pose(goalies[i], s, dt, true));
@@ -503,16 +717,27 @@ app.on("update", (dt) => {
   puckShadow.setLocalScale(sc, 0.02, sc);
   focus += (pk.x - focus) * Math.min(1, dt * 2.2);
   fx += (pk.y - fx) * Math.min(1, dt * 2.2);
-  if (view === 0) {
+  if (LAB && q.get("zoom") === "1") {
+    cam.setPosition(-18 + 0, 4.6, 14);
+    cam.lookAt(-18, 3.6, -3);
+  } else if (LAB) {
+    cam.setPosition(0, 6, 46);
+    cam.lookAt(0, 4.2, 0);
+  } else if (view === 0) {
     cam.setPosition(focus * 0.72, 66, 112 + fx * 0.1);
     cam.lookAt(focus * 0.92, 0, fx * 0.3 + 2);
   } else if (view === 1) {
     const side = game.att(0) * focus >= 0 ? 1 : -1;
     cam.setPosition(side * (L + 9), 17, fx * 0.4);
     cam.lookAt(focus * 0.5, 2, fx * 0.6);
-  } else {
+  } else if (view === 2) {
     cam.setPosition(focus * 0.85, 135, 20);
     cam.lookAt(focus * 0.85, 0, 0);
+  } else {
+    // Close on the puck carrier (or the skater nearest the puck), from the near side.
+    const who = pk.owner ?? game.skaters.reduce((b, k) => (Math.hypot(k.x - pk.x, k.y - pk.y) < Math.hypot(b.x - pk.x, b.y - pk.y) ? k : b));
+    cam.setPosition(who.x + 6, 7.5, who.y + 17);
+    cam.lookAt(who.x + 2, 4.2, who.y);
   }
   frames++;
   const now = performance.now();
@@ -527,5 +752,6 @@ app.on("update", (dt) => {
   s1.textContent = game.score[1];
   mid.textContent = `${game.period > 3 ? "OT" : `P${game.period}`}  ${clock(game.clock)}`;
 });
+window.__rigs = { skaters, goalies, FLEX: () => FLEX };
 app.start();
 window.__spike = { fps: 0, score: [0, 0], phase: "starting" };
