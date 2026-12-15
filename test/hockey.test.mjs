@@ -242,3 +242,28 @@ test("the daily game is the same all day, differs between days, and never plays 
   assert.notEqual(dailyGame("2026-12-14", ids).seed, dailyGame("2026-12-15", ids).seed);
   assert.deepEqual(dailyGame("2026-12-14", ["x", "y"]).me === dailyGame("2026-12-14", ["x", "y"]).them, false);
 });
+
+test("a one-timer is clean when shot as the pass arrives, and rushed when called early", () => {
+  const trial = (distance) => {
+    const g = makeHockey({ seed: 4, human: true });
+    until(g, (x) => x.phase === "live", 5);
+    clear(g);
+    const a = g.att(0), me = g.skaters[0], mate = g.skaters[1];
+    Object.assign(me, { x: a * 70, y: 12, vx: 0, vy: 0, face: 0 });
+    Object.assign(mate, { x: a * (70 - distance), y: -12 });
+    g.user = me;
+    Object.assign(g.puck, { owner: null, x: me.x - a * distance, y: me.y, z: 0.1, vx: a * 50, vy: 0, vz: 0, pass: { to: me, from: mate, t: g.t }, shot: null });
+    g.input = { mx: 0, my: 0, pass: false, shoot: true, burst: false };
+    g.events.length = 0;
+    g.step(STEP);
+    g.input = { mx: 0, my: 0, pass: false, shoot: false, burst: false };
+    until(g, (x) => x.events.some((e) => e.k === "shot"), 2);
+    return { shot: g.events.find((e) => e.k === "shot"), cue: g.oneTimerCue };
+  };
+  const late = trial(10);
+  assert.equal(late.shot?.oneTimer, true);
+  assert.equal(late.shot?.clean, true, "pressed with the puck 0.2 s away: clean");
+  const early = trial(45);
+  assert.equal(early.shot?.oneTimer, true);
+  assert.equal(early.shot?.clean, false, "pressed with the puck 0.9 s away: a rushed one");
+});

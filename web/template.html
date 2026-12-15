@@ -5547,6 +5547,7 @@ function happenings() {
         break;
       case "shot":
         SFX.shot(e.power ?? 0.5, e.kind === "slap");
+        if (e.team === 0 && e.clean) shout("ONE-TIMER!", "", "#f2b705", 1.0);
         if (e.kind !== "clear") crowd(e.team === 0 ? 0.2 : 0.12, true);
         break;
       case "post":
@@ -5685,6 +5686,11 @@ function loop(now) {
     while (acc >= STEP && n < 6) {
       if (G.state === "playing") readInput();
       game.step(STEP);
+      // A pass is about to reach you in a spot to shoot: a cue, once per pass.
+      if (G.state === "playing" && game.oneTimerCue && G.cuedPass !== game.puck.pass) {
+        G.cuedPass = game.puck.pass;
+        tip(`ONE-TIMER: PRESS ${kg("shoot")} NOW`, 0.7);
+      }
       taps.clear();
       acc -= STEP;
       n++;
