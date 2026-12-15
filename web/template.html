@@ -313,7 +313,10 @@ td.spark span { display: inline-block; min-width: 3.4em; font-variant-numeric: t
 footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 980px; }
 /* Ice Storm, the hockey game under the county map: 640×400, drawn in code. */
 #hockey { margin-top: 18px; }
-.arcade { max-width: 880px; background: #05070d; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+.arcade { position: relative; max-width: 880px; background: #05070d; border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+/* The 3D view sits under the 2D canvas, which stays on top (clear, with the scoreboard and cards drawn on it) so the keys and the touch pad keep working. */
+#game3d { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); border-radius: 4px; background: #04060b; }
+.arcade.is3d #game { position: relative; z-index: 1; background: transparent; }
 #game { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 4px; background: #000; cursor: pointer; }
 #game[data-state="playing"] { cursor: default; }
 #game:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
@@ -436,6 +439,8 @@ footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; max-width: 98
     <button type="button" class="btn" id="dailyBtn" title="Today's matchup, the same for everyone">Daily game</button>
     <span class="lbl" id="record"></span>
     <span class="lbl" id="padHere" hidden>Controller connected: its buttons are under Keys.</span>
+    <button type="button" class="btn toggle" id="view3dBtn" aria-pressed="false" title="Watch and play in 3D (loads the 3D engine; needs WebGL)">3D view</button>
+    <button type="button" class="btn" id="camBtn" hidden>Camera</button>
     <button type="button" class="btn toggle" id="musicBtn" aria-pressed="true" title="The arena organ, on and off (N)">Organ</button>
   </div>
   <details class="keys" id="keysBox">
@@ -5047,6 +5052,7 @@ const dailyDone = () => {
 const teamsNow = () => [TEAM[SET.me], TEAM[SET.them]];
 function pick(which, id) {
   DAILY = null;
+  if (V3) queueMicrotask(() => teamsKey() !== v3Key && set3D(true));
   const other = which === "me" ? "them" : "me";
   if (SET[other] === id) SET[other] = SET[which];
   SET[which] = id;
@@ -5463,7 +5469,11 @@ function newGame() {
 function draw(dt = 0) {
   const teams = teamsNow();
   if (!game) newGame();
-  scene(game, teams, dt, G.t);
+  if (V3) {
+    // In 3D, the rink is drawn underneath; this canvas keeps only the scoreboard, banners, and cards.
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+  } else scene(game, teams, dt, G.t);
   if (G.state === "title") titleCard(teams, G.t);
   else {
     hud(game, teams, dt);
@@ -5471,7 +5481,63 @@ function draw(dt = 0) {
     if (G.state === "final" && game.phaseT > 1.2) finalCard(game, teams);
   }
 }
+// ---------------------------------------------------------------- the 3D view
+// A second renderer (3d/view.mjs, with the PlayCanvas engine and a CC0 player model) draws the same
+// game in 3D, loaded only when asked for. This page still steps the game and draws the scoreboard.
+let V3 = null, v3Key = "", v3Busy = false;
+const teamsKey = () => `${SET.me}|${SET.them}`;
+async function set3D(on) {
+  if (v3Busy) return;
+  v3Busy = true;
+  const btn = $("#view3dBtn"), camBtn = $("#camBtn"), box = cv.parentElement;
+  try {
+    if (V3) {
+      V3.destroy();
+      V3 = null;
+      $("#game3d")?.remove();
+      box.classList.remove("is3d");
+    }
+    if (on) {
+      btn.textContent = "Loading 3D…";
+      const mod = await import("./3d/view.mjs");
+      const c3 = document.createElement("canvas");
+      c3.id = "game3d";
+      c3.setAttribute("aria-hidden", "true");
+      box.insertBefore(c3, cv);
+      box.classList.add("is3d");
+      try {
+        V3 = await mod.createView({
+          canvas: c3, RINK, teams: teamsNow(), getGame: () => game, getUser: () => game?.user ?? null, flip: true,
+          onCamera: (n) => (camBtn.textContent = `Camera: ${n}`),
+        });
+      } catch (e) {
+        c3.remove();
+        box.classList.remove("is3d");
+        throw e;
+      }
+      v3Key = teamsKey();
+      camBtn.textContent = `Camera: ${V3.camera()}`;
+    }
+  } catch (e) {
+    V3 = null;
+    tip("3D NEEDS WEBGL: STAYING IN 2D", 3);
+    said.textContent = "3D could not start in this browser, so the 2D game stays.";
+  } finally {
+    btn.textContent = "3D view";
+    btn.setAttribute("aria-pressed", String(!!V3));
+    camBtn.hidden = !V3;
+    v3Busy = false;
+    draw();
+    cv.focus({ preventScroll: true });
+  }
+}
+$("#view3dBtn").addEventListener("click", () => set3D(!V3));
+$("#camBtn").addEventListener("click", () => {
+  V3?.nextCamera();
+  cv.focus({ preventScroll: true });
+});
 function title(speak) {
+  if (V3 && teamsKey() !== v3Key) set3D(true);
   newGame();
   setState("title", speak);
   draw();
