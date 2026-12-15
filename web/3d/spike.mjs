@@ -1,6 +1,8 @@
 // Ice Storm 3D, the art pass: the real game (src/hockey.mjs) steps as it always does, and PlayCanvas
 // only draws it. Computer against computer, so it runs by itself. Nothing here changes the game.
 //   ?me=monroe&them=tupelo picks the teams (any of the 14); press C for another camera.
+//   ?model=/web/3d/models/player.glb uses a rigged player model for every skater (see models/README.md);
+//   &yaw=90 turns it if it faces the wrong way, &size=6.4 is its height in feet.
 import * as pc from "/node_modules/playcanvas/build/playcanvas.min.mjs";
 import { makeHockey, RINK } from "/src/hockey.mjs";
 
@@ -85,6 +87,32 @@ const canvasOf = (w, h, draw) => {
 };
 let seed = 12345;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ---------------------------------------------------------------- an optional player model
+// A glTF/GLB with a skeleton and animations replaces the built-in shapes. Its height is scaled to
+// SIZE feet; the clips named like idle/glide/skate/run/walk are played by the skater's speed.
+const modelUrl = q.get("model");
+const MODEL_YAW = Number(q.get("yaw")) || 0;
+const MODEL_SIZE = Number(q.get("size")) || 6.4;
+let modelAsset = null;
+let modelNote = "";
+const modelThere = modelUrl ? await fetch(modelUrl, { method: "HEAD" }).then((r) => r.ok, () => false) : false;
+if (modelUrl && !modelThere) modelNote = `no model at ${modelUrl}; drawing the built-in players`;
+if (modelThere) {
+  modelAsset = await new Promise((resolve) => {
+    setTimeout(() => resolve(null), 15000);
+    const a = new pc.Asset("player", "container", { url: modelUrl });
+    a.once("load", () => resolve(a));
+    a.once("error", (e) => {
+      modelNote = `model failed to load: ${e}`;
+      resolve(null);
+    });
+    app.assets.add(a);
+    app.assets.load(a);
+  });
+  if (modelAsset && !modelAsset.resource) modelAsset = null;
+}
+const clipFor = (names, want) => names.findIndex((n) => want.test(n));
 
 const world = new pc.Entity("world");
 app.root.addChild(world);
@@ -290,7 +318,46 @@ function numberTexture(num, trim) {
   return numTex.get(k);
 }
 const SKIN = ["#e0b48a", "#c68e63", "#8d5a3b", "#f0c8a0"];
+function makeModelSkater(s, goalie) {
+  const kit = TEAM[s.team];
+  const root = node(world);
+  const body = node(root);
+  const inst = modelAsset.resource.instantiateRenderEntity({ castShadows: true, receiveShadows: true });
+  body.addChild(inst);
+  // Scale to the wanted height, stand it on the ice, and tint the jersey in the team's colour.
+  const boxes = inst.findComponents("render").flatMap((r) => r.meshInstances.map((m) => m.aabb));
+  let lo = Infinity, hi = -Infinity;
+  for (const b of boxes) {
+    lo = Math.min(lo, b.center.y - b.halfExtents.y);
+    hi = Math.max(hi, b.center.y + b.halfExtents.y);
+  }
+  const k = (MODEL_SIZE * (goalie ? 1.1 : 1)) / Math.max(0.01, hi - lo);
+  inst.setLocalScale(k, k, k);
+  inst.setLocalPosition(0, -lo * k, 0);
+  inst.setLocalEulerAngles(0, MODEL_YAW, 0);
+  for (const r of inst.findComponents("render")) {
+    r.meshInstances.forEach((mi) => {
+      const m = mi.material.clone();
+      if (/jersey|shirt|uniform|cloth|torso|body/i.test(m.name || "")) {
+        m.diffuse = col(kit.c[0]);
+        m.update();
+      }
+      mi.material = m;
+    });
+  }
+  const clips = modelAsset.resource.animations ?? [];
+  const names = clips.map((c) => c.name || c.resource?.name || "");
+  const pick = {
+    idle: clipFor(names, /idle|stand|rest/i),
+    move: clipFor(names, /skate|glide|run|walk|jog/i),
+  };
+  if (clips.length) {
+    inst.addComponent("anim", { activate: true });
+  }
+  return { root, body, model: true, inst, clips, pick, playing: -1 };
+}
 function makeSkater(s, goalie) {
+  if (modelAsset) return makeModelSkater(s, goalie);
   const kit = TEAM[s.team];
   const [main, trim, dark] = [kit.c[0], kit.c[1], kit.c[2] ?? "#101214"];
   const sMain = mat(main, { gloss: 0.45 }), sTrim = mat(trim, { gloss: 0.4 }), sDark = mat(dark, { gloss: 0.5 }), sSkin = mat(SKIN[(s.num + s.team) % SKIN.length], { gloss: 0.5 });
@@ -378,7 +445,20 @@ const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStar
 
 // ---------------------------------------------------------------- each frame
 const lerp = (a, b, t) => a + (b - a) * t;
+function poseModel(p, s) {
+  const sp = Math.hypot(s.vx, s.vy);
+  p.root.setPosition(s.x, 0, s.y);
+  p.root.setEulerAngles(0, (-s.face * 180) / Math.PI, 0);
+  p.body.setLocalEulerAngles(s.down > 0 ? 80 : 0, 0, 0);
+  const want = sp > 3 && p.pick.move >= 0 ? p.pick.move : p.pick.idle >= 0 ? p.pick.idle : p.pick.move;
+  if (want >= 0 && want !== p.playing && p.inst.anim) {
+    p.inst.anim.assignAnimation("START", p.clips[want].resource ?? p.clips[want]);
+    p.playing = want;
+  }
+  if (p.inst.anim) p.inst.anim.speed = sp > 3 ? 0.5 + sp / 20 : 1;
+}
 function pose(p, s, dt, goalie) {
+  if (p.model) return poseModel(p, s);
   const sp = Math.hypot(s.vx, s.vy);
   const k = Math.min(1, sp / 24);
   p.root.setPosition(s.x, 0, s.y);
@@ -441,7 +521,7 @@ app.on("update", (dt) => {
     frames = 0;
     since = now;
     fpsEl.textContent = `${fps.toFixed(0)} fps`;
-    window.__spike = { fps, score: game.score, phase: game.phase, drawCalls: app.stats?.drawCalls?.total ?? null };
+    window.__spike = { fps, model: !!modelAsset, modelNote, score: game.score, phase: game.phase, drawCalls: app.stats?.drawCalls?.total ?? null };
   }
   s0.textContent = game.score[0];
   s1.textContent = game.score[1];
