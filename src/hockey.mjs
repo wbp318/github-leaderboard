@@ -23,6 +23,10 @@ const HOME = { speed: 1, think: 0.28, steal: 1, check: 0.75, faceoff: [0.2, 0.5]
 // to their left (v).
 const FO_SPOT = { C: [-2.2, 0], LW: [-3.5, 14], RW: [-3.5, -14], LD: [-19, 10], RD: [-19, -10] };
 const NUMS = [[19, 27, 9, 4, 44, 31], [91, 13, 88, 2, 55, 1]];
+// The second line's numbers (the goalie stays). A line has SHIFT seconds of play before it is due a
+// change, made at the next whistle; the longer a shift, the slower the skaters (up to 10%).
+const NUMS2 = [[17, 22, 12, 6, 8, 31], [10, 21, 19, 5, 77, 1]];
+export const SHIFT = 40;
 const VMAX = 25, GRAV = 32, TAU = Math.PI * 2;
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -102,7 +106,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   for (let t = 0; t < 2; t++) {
     ROLES.forEach((role, i) =>
       skaters.push({ team: t, role, i, num: NUMS[t][i], hand: i % 2 ? 1 : -1, r: 1.3, x: 0, y: 0, vx: 0, vy: 0, face: 0, want: [0, 0], burst: false,
-        faceTo: null, down: 0, lunge: 0, lungeCd: 0, cool: 0, stam: 1, tired: false, wind: 0, windFor: 0, swing: 0, stride: 0, spray: 0, think: 0, plan: null, hold: 0 }),
+        faceTo: null, down: 0, lunge: 0, lungeCd: 0, cool: 0, stam: 1, tired: false, shift: 0, line: 0, wind: 0, windFor: 0, swing: 0, stride: 0, spray: 0, think: 0, plan: null, hold: 0 }),
     );
   }
   const goalies = [0, 1].map((t) => ({ team: t, role: "G", num: NUMS[t][5], r: 1.7, x: 0, y: 0, vx: 0, vy: 0, face: 0, react: 0, shotId: 0, judged: false, save: 0, down: 0, lunge: 0 }));
@@ -130,7 +134,21 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
   // ---------------------------------------------------------------- stoppages and the clock
+  // At a whistle, a side whose skaters have been out SHIFT seconds sends out its other line.
+  function changeLines() {
+    for (let t = 0; t < 2; t++) {
+      const crew = skaters.filter((s) => s.team === t);
+      if (Math.max(...crew.map((s) => s.shift)) < SHIFT) continue;
+      for (const s of crew) {
+        s.line = 1 - s.line;
+        s.num = (s.line ? NUMS2 : NUMS)[t][s.i];
+        Object.assign(s, { shift: 0, stam: 1, tired: false });
+      }
+      emit("change", { team: t });
+    }
+  }
   function faceoff(fx, fy) {
+    changeLines();
     g.phase = "faceoff";
     g.phaseT = 0;
     g.dot = [fx, fy];
@@ -626,7 +644,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       s.vx *= k;
       s.vy *= k;
     } else if (s.lunge <= 0) {
-      let vmax = VMAX * team[s.team].speed;
+      let vmax = VMAX * team[s.team].speed * (1 - 0.1 * clamp((s.shift - 25) / 50, 0, 1));
       if (puck.owner === s) vmax *= 0.93;
       if (s.wind > 0) vmax *= 0.5;
       if (s.burst && !s.tired) {
@@ -949,6 +967,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       return endPeriod();
     }
     roles();
+    for (const s of skaters) s.shift += dt;
     for (const s of skaters) {
       if (s.down > 0) continue;
       if (human && s === g.user) continue;

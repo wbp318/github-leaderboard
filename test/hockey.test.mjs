@@ -294,3 +294,36 @@ test("a pass across the slot catches the goalie moving, and his rebounds go to t
   }
   assert.ok(sides >= 1, `${sides} rebounds went wide`);
 });
+
+test("a long shift tires a line, and the next whistle sends out the other one", async () => {
+  const { SHIFT } = await import("../src/hockey.mjs");
+  const speedAfter = (shift) => {
+    const g = makeHockey({ seed: 3, human: false });
+    until(g, (x) => x.phase === "live", 5);
+    clear(g);
+    const s = g.skaters[2];
+    Object.assign(s, { x: -60, y: 0, vx: 0, vy: 0, shift, want: [40, 0] });
+    g.puck.owner = g.skaters[7];
+    for (let i = 0; i < 60; i++) {
+      s.want = [40, 0];
+      s.burst = false;
+      s.shift = shift;
+      g.step(STEP);
+      s.want = [40, 0];
+    }
+    return Math.hypot(s.vx, s.vy);
+  };
+  assert.ok(speedAfter(75) < speedAfter(0) * 0.95, "a skater 75 s into a shift is slower");
+
+  const g = makeHockey({ seed: 3, human: true });
+  until(g, (x) => x.phase === "live", 5);
+  const before = g.skaters.map((s) => s.num);
+  for (const s of g.skaters) Object.assign(s, { shift: SHIFT + 1, stam: 0.2 });
+  g.events.length = 0;
+  Object.assign(g.puck, { owner: null, vx: 0, vy: 0, vz: 0, z: 0 });
+  assert.ok(until(g, (x) => x.events.some((e) => e.k === "faceoff"), 12), "play stops for a faceoff");
+  const after = g.skaters.map((s) => s.num);
+  assert.ok(g.events.filter((e) => e.k === "change").length === 2, "both sides change");
+  assert.ok(after.every((n, i) => n !== before[i]), "every skater is a new number");
+  assert.ok(g.skaters.every((s) => s.stam === 1 && s.shift < 5), "fresh legs");
+});
