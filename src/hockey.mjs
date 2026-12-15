@@ -708,20 +708,31 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   function goalie(gl, dt) {
     const a = att(gl.team), gx = -a * RINK.GOAL;
     gl.save = Math.max(0, gl.save - dt);
+    gl.scramble = Math.max(0, (gl.scramble || 0) - dt);
+    // A pass across the slot catches a goalie moving: for a moment he is slow to get over, and the
+    // next shot has the better of him. He also watches the receiver, not just the puck.
+    const across = puck.pass && !puck.owner && puck.pass.from.team !== gl.team && Math.abs(puck.vy) > 30 && (puck.x - gx) * a < 38;
+    if (across && gl.passSeen !== puck.pass) {
+      gl.passSeen = puck.pass;
+      gl.scramble = 0.55;
+    }
+    gl.react = Math.max(0, gl.react - dt);
     if (puck.shot && puck.shot.team !== gl.team && puck.shot.id !== gl.shotId) {
       gl.shotId = puck.shot.id;
       gl.react = 0.1 + R() * 0.12;
     }
-    let tx, ty, top = 11;
+    let tx, ty, top = gl.scramble > 0 ? 6.5 : 11;
     const coming = !puck.owner && puck.vx * a < -20 ? (gl.x - puck.x) / puck.vx : -1;
     const yp = coming > 0 ? puck.y + puck.vy * coming : 0;
     if (coming > 0 && Math.abs(yp) < 6 && gl.react <= 0) {
+      if (gl.scramble > 0) top = 13;
       tx = gx + a * 2.2;
       ty = clamp(yp, -3.4, 3.4);
       top = 20;
     } else {
-      const ang = clamp(Math.atan2(puck.y, (puck.x - gx) * a), -1.25, 1.25);
-      const out = clamp(Math.hypot(puck.x - gx, puck.y) * 0.06, 1.4, 3.2);
+      const eye = across ? puck.pass.to : puck;
+      const ang = clamp(Math.atan2(eye.y, (eye.x - gx) * a), -1.25, 1.25);
+      const out = clamp(Math.hypot(eye.x - gx, eye.y) * 0.06, 1.4, 3.2);
       tx = gx + a * Math.cos(ang) * out;
       ty = clamp(Math.sin(ang) * out * 1.25, -3, 3);
     }
@@ -748,10 +759,12 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     if (sp < 28 || !toward) return goalieGets(gl);
     const sh = puck.shot;
     let p = team[gl.team].save;
+    const p0 = clamp(p, 0, 1);
     const off = Math.min(1, d / 2.1);
     p *= 1 - 0.15 * off * off;
     p *= clamp(1.1 - sp / 500, 0.84, 1.02);
     if (sh?.oneTimer) p *= sh.oneTimer === 1 ? 0.78 : 0.9;
+    if (gl.scramble > 0) p *= 0.8;
     if (sh?.rebound) p *= 0.82;
     if (sh?.deflected) p *= 0.78;
     if (sh) p *= clamp(0.94 + sh.dist / 300, 0.94, 1.08);
@@ -765,7 +778,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       return whistle(-a * RINK.DOTX, (puck.y >= 0 ? 1 : -1) * RINK.DOTY);
     }
     // A rebound, back out in front.
-    Object.assign(puck, { x: gl.x + a * 1.9, vx: a * sp * (0.14 + R() * 0.16), vy: gauss() * 11 + puck.vy * 0.1, vz: R() * 5, z: Math.max(puck.z, 0.3), shot: null, pass: null });
+    Object.assign(puck, { x: gl.x + a * 1.9, vx: a * sp * (0.14 + R() * 0.16) * (1.25 - 0.4 * p0), vy: (puck.y >= gl.y ? 1 : -1) * (5 + R() * 9) * (1.2 - 0.4 * p0) + gauss() * 3, vz: R() * 5, z: Math.max(puck.z, 0.3), shot: null, pass: null });
     emit("save", { team: gl.team, held: false });
   }
   // A loose puck at the goalie's feet: he passes it out to a defenceman if no one's near, or covers it.

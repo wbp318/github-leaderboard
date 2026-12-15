@@ -267,3 +267,30 @@ test("a one-timer is clean when shot as the pass arrives, and rushed when called
   assert.equal(early.shot?.oneTimer, true);
   assert.equal(early.shot?.clean, false, "pressed with the puck 0.9 s away: a rushed one");
 });
+
+test("a pass across the slot catches the goalie moving, and his rebounds go to the sides", () => {
+  const g = makeHockey({ seed: 6, human: true });
+  until(g, (x) => x.phase === "live", 5);
+  clear(g);
+  const a = g.att(0), gl = g.goalies[1], mate = g.skaters[1], s = g.skaters[0];
+  Object.assign(gl, { x: a * (RINK.GOAL - 2.2), y: 0, vx: 0, vy: 0 });
+  Object.assign(g.puck, { owner: null, x: a * 66, y: 14, z: 0.1, vx: 0, vy: -50, vz: 0, pass: { to: mate, from: s, t: g.t }, shot: null });
+  Object.assign(mate, { x: a * 70, y: -14 });
+  g.step(STEP);
+  assert.ok(gl.scramble > 0.4, "scrambling");
+  // Rebounds: ten saves, each heading to a side rather than straight back out.
+  let sides = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const h = makeHockey({ seed, human: true });
+    until(h, (x) => x.phase === "live", 5);
+    clear(h);
+    const gg = h.goalies[1];
+    Object.assign(gg, { x: a * (RINK.GOAL - 2.2), y: 0, vx: 0, vy: 0 });
+    Object.assign(h.puck, { owner: null, x: a * 70, y: 1.5, z: 1, vx: a * 70, vy: 0, vz: 2, pass: null, last: h.skaters[0] });
+    h.puck.shot = { team: 0, by: h.skaters[0], id: 99, oneTimer: 0, rebound: false, deflected: false, dist: 20, counted: false };
+    h.events.length = 0;
+    run(h, 0.5);
+    if (h.events.some((e) => e.k === "save" && !e.held) && Math.abs(h.puck.vy) > 3) sides++;
+  }
+  assert.ok(sides >= 1, `${sides} rebounds went wide`);
+});
