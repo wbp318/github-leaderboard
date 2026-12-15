@@ -5,3 +5,4 @@ site/leaderboard.html
 site/badge/
 site/version.txt
 site/us-counties.js
+web/3d/models/*.glb
