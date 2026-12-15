@@ -547,7 +547,7 @@ function poseHumanoid(p, s) {
   const reach = (h, kn) => p.thighLen * Math.cos(rad(h)) + p.calfLen * Math.cos(rad(h - kn));
   const drop = Math.max(0, p.thighLen + p.calfLen - Math.max(reach(hipL, kneeL), reach(hipR, kneeR)));
   p.inst.setLocalPosition(0, -drop, 0);
-  if (s.down > 0) {
+  if (s.down > 0 && !(s.box > 0)) {
     p.body.setLocalEulerAngles(0, 0, -84);
     p.body.setLocalPosition(0, 1.1, 0);
   } else {
@@ -667,7 +667,7 @@ function poseModel(p, s) {
   const sp = Math.hypot(s.vx, s.vy);
   p.root.setPosition(s.x, 0, s.y);
   p.root.setEulerAngles(0, (-s.face * 180) / Math.PI, 0);
-  p.body.setLocalEulerAngles(s.down > 0 ? 80 : 0, 0, 0);
+  p.body.setLocalEulerAngles(s.down > 0 && !(s.box > 0) ? 80 : 0, 0, 0);
   const want = sp > 3 && p.pick.move >= 0 ? p.pick.move : p.pick.idle >= 0 ? p.pick.idle : p.pick.move;
   if (want >= 0 && want !== p.playing && p.inst.anim) {
     p.inst.anim.assignAnimation("START", p.clips[want].resource ?? p.clips[want]);
@@ -697,7 +697,7 @@ function pose(p, s, dt, goalie) {
   p.hips.setLocalPosition(0, (goalie ? 3.0 : 3.35) - 0.55 * (crouch / 24), 0);
   const cock = s.swing > 0 ? 80 * Math.min(1, s.swing / 0.3) : 0;
   p.stick.setLocalEulerAngles(0, 0, 52 + cock * 0.5 - (s.wind > 0 ? 60 * Math.min(1, s.wind) : 0));
-  if (s.down > 0) {
+  if (s.down > 0 && !(s.box > 0)) {
     p.body.setLocalEulerAngles(0, 0, -84);
     p.body.setLocalPosition(0, 0.9, 0);
   } else {
