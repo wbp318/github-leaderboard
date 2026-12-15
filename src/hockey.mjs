@@ -110,7 +110,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   const g = {
     t: 0, period: 1, periodLen, clock: periodLen, score: [0, 0], shots: [0, 0], phase: "faceoff", phaseT: 0, human, level, skaters, goalies, puck,
     user: null, input: { mx: 0, my: 0, pass: false, shoot: false, burst: false }, was: {}, events: [], dot: [0, 0], next: [0, 0], fo: null,
-    shotId: 0, lastSave: -9, winner: -1, oneTimer: false, chase: [null, null], nearer: 0, marks: new Map(), step, att, blade,
+    shotId: 0, lastSave: -9, winner: -1, oneTimer: 0, oneTimerCue: false, chase: [null, null], nearer: 0, marks: new Map(), step, att, blade,
   };
   const emit = (k, o = {}) => {
     g.events.push({ k, t: g.t, ...o });
@@ -135,7 +135,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     g.phaseT = 0;
     g.dot = [fx, fy];
     g.fo = null;
-    g.oneTimer = false;
+    g.oneTimer = 0;
     for (const s of skaters) {
       const a = att(s.team), [u, v] = FO_SPOT[s.role];
       s.x = clamp(fx + a * u, -82, 82);
@@ -223,15 +223,16 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     if (human && s.team === 0) {
       g.user = s;
       if (g.oneTimer) {
-        g.oneTimer = false;
-        return shoot(s, 0.85, aimOf(g.input.my), "slap", true);
+        const q = g.oneTimer;
+        g.oneTimer = 0;
+        return shoot(s, 0.6 + 0.25 * q, aimOf(g.input.my), "slap", q);
       }
     } else if (human && s.team === 1) {
       // The other side has it: you take over whoever's nearest, if that's well nearer than you are.
       const near = closest(0);
       if (near && g.user && dist(g.user, puck) - dist(near, puck) > 14) setUser(near);
     }
-    g.oneTimer = false;
+    g.oneTimer = 0;
     // A pass to someone in a good spot: one-timer.
     if (!(human && s.team === 0) && pass?.to === s && pass.from.team === s.team && shotQ(s) > 0.42 && R() < 0.55) shoot(s, 0.8, null, "slap", true);
   }
@@ -291,20 +292,23 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   // A shot at the far goal: aim +1 for the far post (up the screen), -1 for the near, or null to
   // pick the side the goalie leaves open. A slapshot is harder and less sure than a wrist shot.
   const aimOf = (my) => (my > 0.35 ? 1 : my < -0.35 ? -1 : null);
+  // oneTimer: false for a normal shot; true or 1 for a clean one-timer; a number under 1 for one
+  // called too early, which is slower to be a danger and less accurate (see you()).
   function shoot(s, power, aim, kind, oneTimer = false) {
+    const q = oneTimer === true ? 1 : oneTimer || 0;
     const a = att(s.team), gx = a * RINK.GOAL, gl = goalies[1 - s.team];
     const [bx, by] = blade(s);
     let ty = aim === null ? (Math.abs(gl.y) > 0.4 ? -Math.sign(gl.y) * 2.2 : (R() < 0.5 ? -1 : 1) * 2.2) : aim * 2.3;
     const d = Math.max(4, Math.hypot(gx - bx, ty - by));
-    ty += (gauss() * (0.5 + d * 0.016 + power * 0.45)) / team[s.team].aim;
-    const sp = (kind === "slap" ? 84 + power * 32 : 64 + power * 22) * (oneTimer ? 1.06 : 1);
+    ty += (gauss() * (0.5 + d * 0.016 + power * 0.45) * (q > 0 && q < 1 ? 1.6 : 1)) / team[s.team].aim;
+    const sp = (kind === "slap" ? 84 + power * 32 : 64 + power * 22) * (1 + 0.06 * q);
     const T = Math.hypot(gx - bx, ty - by) / sp;
     const tz = clamp(0.3 + R() * (kind === "slap" ? 3 : 2.5), 0.15, 4.6);
     const l = Math.hypot(gx - bx, ty - by) || 1;
     release(s, bx, by, ((gx - bx) / l) * sp, ((ty - by) / l) * sp, (tz - 0.05 + (GRAV / 2) * T * T) / T);
-    puck.shot = { team: s.team, by: s, id: ++g.shotId, oneTimer, rebound: g.t - g.lastSave < 1.3, deflected: false, dist: d, counted: false };
+    puck.shot = { team: s.team, by: s, id: ++g.shotId, oneTimer: q, rebound: g.t - g.lastSave < 1.3, deflected: false, dist: d, counted: false };
     s.swing = kind === "slap" ? 0.45 : 0.3;
-    emit("shot", { team: s.team, kind, power, oneTimer });
+    emit("shot", { team: s.team, kind, power, oneTimer: q > 0, clean: q === 1 });
   }
   // Out of trouble: a hard one off the boards, up the ice.
   function clear(s) {
@@ -540,8 +544,16 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   }
 
   // ---------------------------------------------------------------- you
+  // A one-timer is shot as the pass arrives. Press shoot within ONE_TIMER_WINDOW seconds of the
+  // puck reaching your stick for a clean one; earlier is still a one-timer, but a rushed one.
+  const ONE_TIMER_WINDOW = 0.45;
+  function oneTimerEta(s) {
+    const [bx, by] = blade(s);
+    return Math.hypot(puck.x - bx, puck.y - by) / Math.max(1, Math.hypot(puck.vx, puck.vy));
+  }
   function you(dt) {
     const s = g.user;
+    g.oneTimerCue = false;
     if (!s) return;
     const inp = g.input;
     let { mx, my } = inp;
@@ -570,13 +582,14 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
       return;
     }
     s.wind = 0;
+    g.oneTimerCue = !!puck.pass && puck.pass.to === s && s.down <= 0 && oneTimerEta(s) <= ONE_TIMER_WINDOW && shotQ(s) > 0.2;
     if (pressed("pass")) {
       let b = null, bd = 1e9;
       for (const t of skaters) if (t.team === 0 && t !== s && dist(t, puck) < bd) [b, bd] = [t, dist(t, puck)];
       if (b) setUser(b);
     } else if (pressed("shoot")) {
       const [bx, by] = blade(s);
-      if (puck.pass?.to === s) g.oneTimer = true;
+      if (puck.pass?.to === s) g.oneTimer = oneTimerEta(s) <= ONE_TIMER_WINDOW ? 1 : 0.5;
       else if (!puck.owner && Math.hypot(puck.x - bx, puck.y - by) < 3 && puck.z < 1.5 && s.cool <= 0) {
         // A loose puck at your stick: one touch, straight at the net.
         take(s);
@@ -695,7 +708,6 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
   function goalie(gl, dt) {
     const a = att(gl.team), gx = -a * RINK.GOAL;
     gl.save = Math.max(0, gl.save - dt);
-    gl.react = Math.max(0, gl.react - dt);
     if (puck.shot && puck.shot.team !== gl.team && puck.shot.id !== gl.shotId) {
       gl.shotId = puck.shot.id;
       gl.react = 0.1 + R() * 0.12;
@@ -739,7 +751,7 @@ export function makeHockey({ seed = 1, level = 1, periodLen = 180, human = true 
     const off = Math.min(1, d / 2.1);
     p *= 1 - 0.15 * off * off;
     p *= clamp(1.1 - sp / 500, 0.84, 1.02);
-    if (sh?.oneTimer) p *= 0.78;
+    if (sh?.oneTimer) p *= sh.oneTimer === 1 ? 0.78 : 0.9;
     if (sh?.rebound) p *= 0.82;
     if (sh?.deflected) p *= 0.78;
     if (sh) p *= clamp(0.94 + sh.dist / 300, 0.94, 1.08);
