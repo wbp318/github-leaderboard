@@ -4629,6 +4629,16 @@ function scoreboard(g, teams) {
   words(PERIODS[g.period] ?? "", W / 2, by + 11, 11, "#f2b705", { italic: false, stroke: null });
   words(g.phase === "final" ? "FINAL" : clockOf(g.clock), W / 2, by + 25, 15, "#ffffff", { italic: false, stroke: null });
   words(`SHOTS ${g.shots[0]} · ${g.shots[1]}`, W / 2, by + bh + 9, 10, "rgba(255,255,255,0.8)", { italic: false, lw: 3 });
+  // Men in the box: a line for each side, with the time left, under its end of the board.
+  for (const side of [0, 1]) {
+    const box = g.pen[side];
+    box.forEach((p, i) => {
+      const x = side ? bx + bw - 60 : bx + 60;
+      words(`${teams[side].ab} #${p.s.num} ${clockOf(Math.max(0, p.left))}`, x, by + bh + 9 + 13 * (i + 1), 10, "#ff7b72", { italic: false, lw: 3 });
+    });
+  }
+  const pp = g.pen[1].length - g.pen[0].length;
+  if (pp !== 0 && g.phase !== "final") words(`POWER PLAY · ${teams[pp > 0 ? 0 : 1].ab}`, W / 2, by + bh + 22, 10, "#f2b705", { italic: false, lw: 3 });
 }
 // A big word across the middle (GOAL!, SAVE!, END OF THE 1ST), and a line under it.
 const SHOUT = { text: "", sub: "", col: "#fff", t: 0, life: 0 };
@@ -4725,11 +4735,11 @@ function scene(g, teams, dt, t) {
   drawLamps(goalEnd, t);
   drawBoards(true, teams[0]);
   drawIce();
-  for (const s of g.skaters) shadow(s, 1.15);
+  for (const s of g.skaters) if (!(s.box > 0)) shadow(s, 1.15);
   for (const gl of g.goalies) shadow(gl, 1.6);
   if (G.state !== "title" && g.user) drawYou(g.user);
   const items = [
-    ...g.skaters.map((s) => [s.y, () => drawSkater(s, kits[s.team], g)]),
+    ...g.skaters.filter((s) => !(s.box > 0)).map((s) => [s.y, () => drawSkater(s, kits[s.team], g)]),
     ...g.goalies.map((gl) => [gl.y, () => drawGoalie(gl, kits[gl.team], g)]),
     [g.puck.y - 0.01, () => drawPuck(g.puck)],
     [RINK.MOUTH - 0.05, () => (drawNet(1, "back"), drawNet(-1, "back"))],
@@ -5598,6 +5608,21 @@ function happenings() {
         break;
       case "change":
         if (e.team === 0) shout("LINE CHANGE", "FRESH LEGS", "#f2b705", 1.4);
+        break;
+      case "penalty": {
+        const tm = teamsNow()[e.team];
+        shout("PENALTY", `${tm.ab} #${e.by} · ${FOULS[e.kind].toUpperCase()} · ${clockOf(e.time)}`, "#ff7b72", 2.4);
+        break;
+      }
+      case "icing":
+        shout("ICING", `${teamsNow()[e.team].ab} · FACEOFF IN THEIR END`, "#f2b705", 1.8);
+        break;
+      case "out":
+        shout("OVER THE GLASS", "", "#f2b705", 1.4);
+        break;
+      case "penaltyEnd":
+        if (!e.scored) shout("OUT OF THE BOX", `${teamsNow()[e.team].ab} #${e.by}`, "#2da44e", 1.2);
+        else shout("POWER-PLAY GOAL ENDS IT", `${teamsNow()[e.team].ab} #${e.by} IS BACK`, "#2da44e", 1.6);
         break;
       case "whistle":
         SFX.whistle();

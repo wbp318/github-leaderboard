@@ -41,7 +41,8 @@ test("whole games, computer against computer, at each level: they finish, with s
         if (Math.abs(p.x) > RINK.L + 0.01 || Math.abs(p.y) > RINK.W + 0.01) bad ??= `the puck left the rink at ${p.x}, ${p.y}`;
         for (const s of [...x.skaters, ...x.goalies]) {
           if (!Number.isFinite(s.x + s.y)) bad ??= "a player went to NaN";
-          if (Math.abs(s.x) > RINK.L || Math.abs(s.y) > RINK.W) bad ??= `a player left the rink at ${s.x}, ${s.y}`;
+          // A skater serving a penalty is in the box, just past the boards, by design.
+          if (!(s.box > 0) && (Math.abs(s.x) > RINK.L || Math.abs(s.y) > RINK.W)) bad ??= `a player left the rink at ${s.x}, ${s.y}`;
         }
       });
       assert.equal(bad, null);
@@ -328,4 +329,170 @@ test("a long shift tires a line, and the next whistle sends out the other one", 
   assert.ok(g.events.filter((e) => e.k === "change").length === 2, "both sides change");
   assert.ok(after.every((n, i) => n !== before[i]), "every skater is a new number");
   assert.ok(g.skaters.every((s) => s.stam === 1 && s.shift < 5), "fresh legs");
+});
+
+// ---- penalties
+// A check by your skater (pressing shoot with no puck) on a skater of theirs, with the puck elsewhere.
+function checkOn(seed, { carrier = false } = {}) {
+  const g = makeHockey({ seed, human: true });
+  until(g, (x) => x.phase === "live", 5);
+  clear(g);
+  const me = g.skaters[0], them = g.skaters[5];
+  Object.assign(them, { x: 10, y: 0, vx: 0, vy: 0, face: 0 });
+  Object.assign(me, { x: 5, y: 0, vx: 18, vy: 0, face: 0 });
+  Object.assign(g.puck, { owner: carrier ? them : null, x: carrier ? 10 : -60, y: carrier ? 0 : 20, vx: 0, vy: 0, vz: 0, z: 0, last: carrier ? them : null });
+  them.puckT = carrier ? g.t : -9; // a skater who has not had the puck lately
+  g.user = me;
+  g.input = { mx: 1, my: 0, pass: false, shoot: true, burst: false };
+  g.events.length = 0;
+  run(g, 0.4);
+  return { g, me, them };
+}
+
+test("a check on a player without the puck can be called interference, and sends the checker to the box", () => {
+  let called = null;
+  for (let seed = 1; seed <= 40 && !called; seed++) {
+    const r = checkOn(seed);
+    if (r.g.events.some((e) => e.k === "penalty")) called = r;
+  }
+  assert.ok(called, "called in 40 tries");
+  const e = called.g.events.find((x) => x.k === "penalty");
+  assert.equal(e.kind, "interference");
+  assert.equal(e.team, 0);
+  assert.ok(called.me.box > 0 && called.me.down > 0, "in the box");
+  assert.equal(called.g.pen[0].length, 1);
+  assert.ok(Math.abs(called.me.y) > RINK.W, "the box is past the boards");
+  assert.ok(called.g.events.some((x) => x.k === "whistle"), "play stops");
+  assert.notEqual(called.g.user, called.me, "you take over a skater on the ice");
+});
+
+test("a clean check on the puck carrier is not a penalty", () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    const r = checkOn(seed, { carrier: true });
+    assert.ok(!r.g.events.some((e) => e.k === "penalty" && e.kind === "interference"), `seed ${seed}`);
+  }
+});
+
+test("the minor runs out in play, the skater comes back fresh, and a goal against a short side ends it early", () => {
+  let r = null;
+  for (let seed = 1; seed <= 40 && !r; seed++) {
+    const c = checkOn(seed);
+    if (c.g.pen[0].length) r = c;
+  }
+  assert.ok(r);
+  const { g, me } = r;
+  // Play on until the whistle's faceoff is done, then let the clock run.
+  until(g, (x) => x.phase === "live", 8);
+  assert.ok(me.box > 0, "still serving it after the faceoff");
+  assert.ok(Math.abs(me.y) > RINK.W, "he stays in the box through the faceoff");
+  const t0 = g.t;
+  const back = until(g, () => g.events.some((e) => e.k === "penaltyEnd" && e.team === 0 && e.by === me.num), 120);
+  const ended = g.events.find((e) => e.k === "penaltyEnd" && e.team === 0 && e.by === me.num);
+  assert.ok(back && (ended.scored || g.t - t0 > 25), "after 30 s or more of play, or a goal against");
+  assert.ok(!(me.box > 0) && me.down === 0 && !g.pen[0].some((p) => p.s === me), "back on the ice");
+  assert.ok(Math.abs(me.y) <= RINK.W, "inside the boards");
+  // A goal against a short side frees one.
+  const h = makeHockey({ seed: 12, human: false });
+  until(h, (x) => x.phase === "live", 5);
+  clear(h);
+  const a = h.att(0), crook = h.skaters[6];
+  Object.assign(crook, { box: 60, down: 99, x: 9, y: RINK.W + 3.5 });
+  h.pen[1].push({ s: crook, left: 60, kind: "roughing" });
+  h.events.length = 0;
+  h.goalies[1].y = 30;
+  Object.assign(h.puck, { owner: null, x: a * 86, y: 0.5, z: 0.4, vx: a * 60, vy: 0, vz: 0, pass: null, shot: null, last: h.skaters[0] });
+  run(h, 1);
+  assert.deepEqual(h.score, [1, 0], "they score");
+  assert.ok(h.events.some((e) => e.k === "penaltyEnd" && e.scored), "the minor ends");
+  assert.equal(h.pen[1].length, 0);
+  assert.equal(crook.box, 0);
+});
+
+test("a side is never more than two short, and whole games with penalties still finish cleanly", () => {
+  const g = makeHockey({ seed: 3, human: false });
+  until(g, (x) => x.phase === "live", 5);
+  for (let i = 0; i < 3; i++) {
+    const s = g.skaters[i];
+    if (g.pen[0].length < 2) {
+      Object.assign(s, { box: 50, down: 99 });
+      g.pen[0].push({ s, left: 50, kind: "boarding" });
+    }
+  }
+  assert.equal(g.pen[0].length, 2);
+  let mostShort = 0, penalties = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const h = makeHockey({ seed, level: 1, periodLen: 120, human: false });
+    run(h, 10 * 60, (x) => {
+      mostShort = Math.max(mostShort, x.pen[0].length, x.pen[1].length);
+      for (const s of x.skaters) assert.ok(Number.isFinite(s.x + s.y), "no NaN");
+      for (const e of x.events) if (e.k === "penalty" && !e.counted) ((e.counted = true), penalties++);
+    });
+    assert.equal(h.phase, "final");
+  }
+  assert.ok(mostShort <= 2, `at most two in the box at once (${mostShort})`);
+});
+
+test("icing: sent from behind the centre line, untouched across the far goal line, it stops play in the offender's end", () => {
+  const g = live({ seed: 8 });
+  clear(g);
+  const a = g.att(0), s = g.skaters[0];
+  Object.assign(s, { x: -a * 20, y: 10, vx: 0, vy: 0, face: a > 0 ? 0 : Math.PI });
+  Object.assign(g.puck, { owner: s, x: -a * 20, y: 10, vx: 0, vy: 0, z: 0, vz: 0 });
+  g.skaters.forEach((o) => (o.x = -a * 60 + (o.team ? 40 : 0)));
+  g.goalies[1].y = -30;
+  g.events.length = 0;
+  g.input = { mx: 0, my: 0, pass: false, shoot: false, burst: false };
+  // Send it up the ice and wide of the net.
+  const [bx, by] = g.blade(s);
+  Object.assign(g.puck, { owner: null, x: bx, y: by, vx: a * 70, vy: 3, vz: 0, z: 0.05 });
+  s.cool = 9; // he does not pick it straight back up
+  g.ice = { team: 0 };
+  run(g, 4);
+  const ice = g.events.find((e) => e.k === "icing");
+  assert.ok(ice, "called");
+  assert.equal(ice.team, 0);
+  assert.equal(g.phase === "whistle" || g.phase === "faceoff" || g.phase === "live", true);
+  assert.ok(g.dot[0] * a < 0 || g.next[0] * a < 0, "the faceoff is in their own end");
+});
+
+test("no icing when the side is short, and none once anyone touches it", () => {
+  const trial = (shortHanded, touched) => {
+    const g = live({ seed: 8 });
+    clear(g);
+    const a = g.att(0);
+    g.skaters.forEach((o) => (o.x = -a * 60 + (o.team ? 40 : 0)));
+    g.goalies[1].y = -30;
+    if (shortHanded) g.pen[0].push({ s: g.skaters[4], left: 40, kind: "interference" });
+    Object.assign(g.puck, { owner: null, x: -a * 10, y: 20, vx: a * 70, vy: 3, vz: 0, z: 0.05, last: g.skaters[0], pass: null, shot: null });
+    g.ice = { team: 0 };
+    if (touched) Object.assign(g.skaters[6], { x: -a * 7, y: 20.4, vx: 0, vy: 0, down: 0, cool: 0 });
+    g.events.length = 0;
+    run(g, 4);
+    return g.events.some((e) => e.k === "icing");
+  };
+  assert.equal(trial(false, false), true, "a plain icing");
+  assert.equal(trial(true, false), false, "a short side may ice the puck");
+  assert.equal(trial(false, true), false, "a skater of theirs gets to it first");
+});
+
+test("delay of game: a defender puts it over the glass from his own end and goes to the box; from elsewhere it is only a faceoff", () => {
+  const trial = (fromX) => {
+    const g = live({ seed: 9 });
+    clear(g);
+    const a = g.att(0), s = g.skaters[0];
+    Object.assign(s, { x: fromX * a, y: 0 });
+    Object.assign(g.puck, { owner: null, x: fromX * a * 0 + a * (fromX * a > 0 ? 40 : -40), y: RINK.W - 1, z: 8, vx: 0, vy: 40, vz: 0, last: s, pass: null, shot: null });
+    g.puck.puckT = 0;
+    g.events.length = 0;
+    run(g, 0.5);
+    return g;
+  };
+  const own = trial(-60);
+  assert.ok(own.events.some((e) => e.k === "out"), "out of play");
+  const pe = own.events.find((e) => e.k === "penalty");
+  assert.equal(pe?.kind, "delay");
+  assert.equal(pe?.team, 0);
+  const far = trial(40);
+  assert.ok(far.events.some((e) => e.k === "out"));
+  assert.ok(!far.events.some((e) => e.k === "penalty"), "no penalty from the other end");
 });
